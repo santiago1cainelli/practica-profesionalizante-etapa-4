@@ -136,57 +136,79 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (sociosRes.status === 'fulfilled') {
         const raw = sociosRes.value;
         const rawSocios = Array.isArray(raw) ? raw : (raw ? [raw] : []);
-        const enrichedSocios = rawSocios.map((s: any) => ({
-          ...s,
-          numeroSocio: s.numeroSocio || s.id,
-          nombreCompleto: s.nombreCompleto || `${s.nombre || ''} ${s.apellido || ''}`.trim(),
-          actividadesIds:
-            s.actividadesIds ||
-            s.inscripciones
-              ?.filter((i: any) => i.activa !== false)
-              .map((i: any) => i.actividad?.id || i.actividadId)
-              .filter(Boolean) ||
-            [],
-          casilleroAsignadoId: s.casilleroAsignadoId || s.casillero?.id || s.casillero?.numero,
-          edad:
-            s.edad ||
-            (s.fechaNacimiento
-              ? Math.floor(
-                  (Date.now() - new Date(s.fechaNacimiento).getTime()) / (365.25 * 24 * 3600 * 1000),
+        const enrichedSocios = rawSocios.map((s: any) => {
+          const grupoFamiliarId = s.grupoFamiliarId ?? s.grupoFamiliar?.id ?? null;
+          const integrantesGrupo =
+            Array.isArray(s.grupoFamiliar?.integrantes) && s.grupoFamiliar.integrantes.length > 0
+              ? s.grupoFamiliar.integrantes
+              : grupoFamiliarId
+              ? rawSocios.filter(
+                  (other: any) =>
+                    (other.grupoFamiliarId ?? other.grupoFamiliar?.id ?? null) === grupoFamiliarId
                 )
-              : 30),
-          antiguedadAnios:
-            s.antiguedadAnios ||
-            (s.fechaAlta
-              ? Math.max(0, new Date().getFullYear() - new Date(s.fechaAlta).getFullYear())
-              : 0),
-          montoCuotaSocial:
-            s.montoCuotaSocial ??
-            (s.categoria === 'VITALICIO'
-              ? 0
-              : s.categoria === 'CADETE'
-              ? 4500
-              : 8500),
-          familiares:
-            s.familiares ||
-            s.grupoFamiliar?.integrantes
-              ?.filter((i: any) => String(i.id) !== String(s.id))
-              .map((fam: any) => ({
-                id: fam.id,
-                nombreCompleto: fam.nombreCompleto || `${fam.nombre || ''} ${fam.apellido || ''}`.trim(),
-                dni: fam.dni,
-                parentesco: fam.parentesco || fam.rolGrupoFamiliar || 'FAMILIAR',
-                edad:
-                  fam.edad ||
-                  (fam.fechaNacimiento
-                    ? Math.floor(
-                        (Date.now() - new Date(fam.fechaNacimiento).getTime()) /
-                          (365.25 * 24 * 3600 * 1000),
-                      )
-                    : 0),
-              })) ||
-            [],
-        }));
+              : [];
+
+          const familiaresDerivados = integrantesGrupo
+            .filter((i: any) => String(i.id) !== String(s.id))
+            .map((fam: any) => ({
+              id: fam.id,
+              nombre: fam.nombre,
+              apellido: fam.apellido,
+              nombreCompleto: fam.nombreCompleto || `${fam.nombre || ''} ${fam.apellido || ''}`.trim(),
+              dni: fam.dni,
+              categoria: fam.categoria,
+              rolGrupoFamiliar: fam.rolGrupoFamiliar,
+              parentesco: fam.parentesco || fam.rolGrupoFamiliar || 'FAMILIAR',
+              fechaNacimiento: fam.fechaNacimiento,
+              edad:
+                fam.edad ||
+                (fam.fechaNacimiento
+                  ? Math.floor(
+                      (Date.now() - new Date(fam.fechaNacimiento).getTime()) /
+                        (365.25 * 24 * 3600 * 1000),
+                    )
+                  : 0),
+            }));
+
+          return {
+            ...s,
+            numeroSocio: s.numeroSocio || s.id,
+            nombreCompleto: s.nombreCompleto || `${s.nombre || ''} ${s.apellido || ''}`.trim(),
+            grupoFamiliarId,
+            rolGrupoFamiliar: s.rolGrupoFamiliar ?? null,
+            actividadesIds:
+              s.actividadesIds ||
+              s.inscripciones
+                ?.filter((i: any) => i.activa !== false)
+                .map((i: any) => i.actividad?.id || i.actividadId)
+                .filter(Boolean) ||
+              [],
+            casilleroAsignadoId: s.casilleroAsignadoId || s.casillero?.id || s.casillero?.numero,
+            edad:
+              s.edad ||
+              (s.fechaNacimiento
+                ? Math.floor(
+                    (Date.now() - new Date(s.fechaNacimiento).getTime()) / (365.25 * 24 * 3600 * 1000),
+                  )
+                : 30),
+            antiguedadAnios:
+              s.antiguedadAnios ||
+              (s.fechaAlta
+                ? Math.max(0, new Date().getFullYear() - new Date(s.fechaAlta).getFullYear())
+                : 0),
+            montoCuotaSocial:
+              s.montoCuotaSocial ??
+              (s.categoria === 'VITALICIO'
+                ? 0
+                : s.categoria === 'CADETE'
+                ? 4500
+                : 8500),
+            familiares:
+              Array.isArray(s.familiares) && s.familiares.length > 0
+                ? s.familiares
+                : familiaresDerivados,
+          };
+        });
         setSocios(enrichedSocios);
       }
       if (cobradoresRes.status === 'fulfilled') {
@@ -194,10 +216,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const list = Array.isArray(val) ? val : [];
         const enrichedCobradores = list.map((c: any) => ({
           ...c,
+          nombre: c.nombre || '',
+          apellido: c.apellido || '',
           nombreCompleto:
             c.nombreCompleto ||
             (c.nombre && c.apellido ? `${c.nombre} ${c.apellido}`.trim() : c.nombre || c.apellido || `Cobrador ${c.id}`),
-          zonaAsignada: c.zonaAsignada ?? (c.zona !== undefined ? Number(String(c.zona).replace(/\D/g, '')) || c.zona : 0),
+          correo: c.correo || c.email || '',
+          email: c.correo || c.email || '',
+          zona: Number(c.zona ?? c.zonaAsignada ?? 0),
+          zonaAsignada: Number(c.zonaAsignada ?? c.zona ?? 0),
+          comisionPorcentaje: Number(c.comisionPorcentaje ?? 10),
+          porcentajeComision: Number(c.comisionPorcentaje ?? 10),
         }));
         setCobradores(enrichedCobradores);
       }
@@ -207,7 +236,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       if (casillerosRes.status === 'fulfilled') {
         const val = casillerosRes.value;
-        setLockers(Array.isArray(val) ? val : []);
+        const list = Array.isArray(val) ? val : [];
+        const enrichedLockers = list.map((c: any) => {
+          const socioObj =
+            c.socio && typeof c.socio === 'object'
+              ? c.socio
+              : c.socioId && typeof c.socioId === 'object'
+              ? c.socioId
+              : null;
+          const socioIdNum =
+            socioObj?.id ??
+            (typeof c.socioId === 'number' ? c.socioId : null) ??
+            (typeof c.socio_id === 'number' ? c.socio_id : null);
+          const isOcupado = Boolean(socioIdNum || socioObj);
+          return {
+            ...c,
+            id: Number(c.id ?? c.numero),
+            numero: Number(c.numero ?? c.id),
+            socio: socioObj,
+            socioId: socioIdNum,
+            estado: isOcupado ? 'OCUPADO' : 'DISPONIBLE',
+          };
+        });
+        setLockers(enrichedLockers);
       }
       // 1. Normalizar instructores
       let normalizedInstructores: Instructor[] = [];
@@ -259,7 +310,56 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       if (cuponesRes.status === 'fulfilled') {
         const val = cuponesRes.value;
-        setCupones(Array.isArray(val) ? val : []);
+        const list = Array.isArray(val) ? val : [];
+        const enrichedCupones = list.map((c: any) => {
+          const socioObj = c.socio || {};
+          const socioNombreCompleto =
+            c.socioNombre ||
+            socioObj.nombreCompleto ||
+            (socioObj.nombre && socioObj.apellido ? `${socioObj.nombre} ${socioObj.apellido}`.trim() : '') ||
+            socioObj.nombre ||
+            (c.socioId ? `Socio #${c.socioId}` : (socioObj.id ? `Socio #${socioObj.id}` : 'Socio'));
+          const socioDni = c.socioDni || socioObj.dni || '-';
+          const socioId = c.socioId || socioObj.id;
+          const numComprobante = c.numeroComprobante || `REC-${String(c.id).padStart(6, '0')}`;
+          const total = Number(c.totalPagar ?? c.montoTotal ?? 0);
+          const estado = c.estadoPago || c.estado || 'PENDIENTE';
+          const periodo = c.periodoMes || c.periodo || 'Período Actual';
+          const cuotaBase = Number(c.cuotaSocialBase ?? c.montoCuotaSocial ?? 0);
+          const montoCasillero = Number(c.montoCasillero ?? c.costoCasillero ?? 0);
+          const montoActividades = Number(c.montoActividades ?? 0);
+          const recargo = Number(
+            c.montoRecargoMora ??
+              (c.recargoPorcentaje ? Math.round(total * (Number(c.recargoPorcentaje) / 100)) : 0),
+          );
+          const zonaNum = Number(c.zonaCobro ?? c.zona ?? socioObj.zonaCobro ?? 0);
+
+          return {
+            ...c,
+            id: c.id,
+            socio: socioObj,
+            socioId,
+            socioNombre: socioNombreCompleto,
+            socioDni,
+            numeroComprobante: numComprobante,
+            totalPagar: total,
+            montoTotal: total,
+            estadoPago: estado,
+            estado,
+            periodoMes: periodo,
+            periodo,
+            cuotaSocialBase: cuotaBase,
+            montoCuotaSocial: cuotaBase,
+            montoCasillero,
+            costoCasillero: montoCasillero,
+            montoActividades,
+            montoRecargoMora: recargo,
+            recargoPorcentaje: Number(c.recargoPorcentaje || 0),
+            zonaCobro: zonaNum,
+            zona: zonaNum,
+          };
+        });
+        setCupones(enrichedCupones);
       }
       if (rendicionesRes.status === 'fulfilled') {
         const val = rendicionesRes.value;
@@ -272,6 +372,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             r.cobrador?.nombreCompleto ||
             (r.cobrador ? `${r.cobrador.nombre || ''} ${r.cobrador.apellido || ''}`.trim() : undefined),
           zonaCobro: r.zonaCobro ?? (r.cobrador?.zona !== undefined ? Number(String(r.cobrador.zona).replace(/\D/g, '')) || r.cobrador.zona : 0),
+          estado: (r.estado || 'PENDIENTE').toUpperCase(),
         }));
         setRendiciones(enrichedRendiciones);
       }
@@ -698,18 +799,42 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // 6. CASILLEROS
   const actualizarCasillero = async (casilleroActualizado: Locker) => {
     try {
-      const socioId = casilleroActualizado.socioId || (casilleroActualizado as any).socio?.id;
+      const lockerId = casilleroActualizado.id ?? (casilleroActualizado as any).numero;
+      const socioObj =
+        (casilleroActualizado as any).socio && typeof (casilleroActualizado as any).socio === 'object'
+          ? (casilleroActualizado as any).socio
+          : casilleroActualizado.socioId && typeof casilleroActualizado.socioId === 'object'
+          ? casilleroActualizado.socioId
+          : null;
+      const rawSocioId = socioObj?.id ?? casilleroActualizado.socioId;
+      const socioIdNum =
+        rawSocioId && !isNaN(Number(rawSocioId)) && Number(rawSocioId) > 0 ? Number(rawSocioId) : null;
       const esLibre =
-        casilleroActualizado.estado === 'DISPONIBLE' ||
-        (casilleroActualizado.estado as string) === 'LIBRE' ||
-        !socioId;
-      if (esLibre) {
-        await casillerosApi.update(casilleroActualizado.id, { estado: 'LIBRE', socioId: null });
-      } else {
-        await casillerosApi.update(casilleroActualizado.id, { socioId });
-      }
+        (casilleroActualizado as any).estado === 'DISPONIBLE' ||
+        ((casilleroActualizado as any).estado as string) === 'LIBRE' ||
+        !socioIdNum;
+
+      const payload: any = {
+        numero: Number((casilleroActualizado as any).numero ?? lockerId),
+        socioId: esLibre ? null : socioIdNum,
+        fechaAlquiler: esLibre ? null : (casilleroActualizado.fechaAlquiler || new Date().toISOString().split('T')[0]),
+        costoMensual: Number(casilleroActualizado.costoMensual || 2500),
+      };
+
+      await api.patch(`/casilleros/${lockerId}`, payload);
+
       setLockers((prev) =>
-        prev.map((l) => (l.id === casilleroActualizado.id ? casilleroActualizado : l)),
+        prev.map((l) =>
+          String(l.id ?? (l as any).numero) === String(lockerId)
+            ? {
+                ...l,
+                ...casilleroActualizado,
+                socioId: esLibre ? null : socioIdNum,
+                socio: esLibre ? null : (socioObj || (l as any).socio),
+                estado: esLibre ? 'DISPONIBLE' : 'OCUPADO',
+              }
+            : l
+        )
       );
       showToast('success', 'Casillero actualizado');
     } catch (error: any) {

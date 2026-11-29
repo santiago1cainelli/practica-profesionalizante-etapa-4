@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { X, UserPlus, Users, AlertCircle } from 'lucide-react';
 import { socios, RolGrupoFamiliar } from '../types';
 import { useClub } from '../context/AppProvider'; // ✅ Todos los imports agrupados al inicio
+import api from '../api/axios';
 import titularCardBg from '../assets/images/titular_card_bg_1789672816138.jpg';
 
 export interface FamiliarItem {
@@ -39,14 +40,12 @@ const calcularEdad = (fechaNacimiento: string): number => {
 };
 
 export const FamiliarModal: React.FC<FamiliarModalProps> = ({ socio, onClose }) => {
-  // ✅ Usamos socios y actualizarSocio, que sí existen en AppProvider
-  const { socios: sociosList, actualizarSocio } = useClub();
+  const { socios: sociosList, refrescarDatos, showToast } = useClub();
 
-  const [nombreCompleto, setNombreCompleto] = useState('');
-  const [dni, setDni] = useState('');
+  const [selectedSocioId, setSelectedSocioId] = useState('');
   const [parentesco, setParentesco] = useState<'CONYUGE' | 'HIJO' | 'HIJA'>('HIJO');
-  const [fechaNacimiento, setFechaNacimiento] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   if (!socio) return null;
 
@@ -58,24 +57,36 @@ export const FamiliarModal: React.FC<FamiliarModalProps> = ({ socio, onClose }) 
     socioActual.nombreCompleto || `${socioActual.nombre || ''} ${socioActual.apellido || ''}`.trim();
   const numeroSocioNorm = socioActual.numeroSocio || socioActual.id;
   const familiaresArr = socioActual.familiares || [];
+  const grupoFamiliarId = socioActual.grupoFamiliarId ?? (socioActual as any).grupoFamiliar?.id;
+  const rolGrupoFamiliar = socioActual.rolGrupoFamiliar;
+
+  const sociosSinGrupo = sociosList.filter((s) => {
+    if (String(s.id) === String(socioActual.id)) return false;
+    const gId = s.grupoFamiliarId ?? (s as any).grupoFamiliar?.id;
+    if (gId) return false;
+    if (s.estado === 'BAJA') return false;
+    return true;
+  });
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
 
-    const dniLimpio = dni.replace(/\D/g, '');
-    if (!nombreCompleto.trim() || !dniLimpio || !fechaNacimiento) {
-      setErrorMsg('Todos los campos son obligatorios.');
+    if (!selectedSocioId) {
+      setErrorMsg('Debe seleccionar un socio sin grupo familiar.');
       return;
     }
 
-    if (familiaresArr.some((f) => String(f.dni) === dniLimpio)) {
-      setErrorMsg('Este DNI ya se encuentra vinculado al grupo familiar.');
+    const familiarSocio = sociosSinGrupo.find((s) => String(s.id) === String(selectedSocioId));
+    if (!familiarSocio) {
+      setErrorMsg('El socio seleccionado ya no está disponible.');
       return;
     }
 
     // Validar edad para hijos (< 18 años)
-    const edad = calcularEdad(fechaNacimiento);
+    const edad = familiarSocio.fechaNacimiento
+      ? calcularEdad(String(familiarSocio.fechaNacimiento).slice(0, 10))
+      : Number(familiarSocio.edad ?? 0);
     if ((parentesco === 'HIJO' || parentesco === 'HIJA') && edad >= 18) {
       setErrorMsg(
         'Regla Plan Familiar: Los hijos mayores de 18 años deben registrarse como socios activos individuales.'
@@ -83,41 +94,40 @@ export const FamiliarModal: React.FC<FamiliarModalProps> = ({ socio, onClose }) 
       return;
     }
 
-    const partes = nombreCompleto.trim().split(' ');
-    const nuevoFamiliar: FamiliarItem = {
-      id: `fam-${Date.now()}`,
-      nombre: partes[0],
-      apellido: partes.slice(1).join(' ') || partes[0],
-      nombreCompleto: nombreCompleto.trim(),
-      dni: dniLimpio,
-      parentesco,
-      fechaNacimiento,
-      edad,
-    };
+    const rolFamiliar: RolGrupoFamiliar = parentesco === 'HIJA' ? 'HIJO' : parentesco;
 
-    const nuevosFamiliares = [...familiaresArr, nuevoFamiliar];
-
-    // ✅ Persistimos mediante actualizarSocio del contexto
-    await actualizarSocio({
-      ...socioActual,
-      esTitularFamilia: true,
-      familiares: nuevosFamiliares,
-    } as any);
-
-    setNombreCompleto('');
-    setDni('');
-    setFechaNacimiento('');
+    setIsSubmitting(true);
+    try {
+      await api.post('/grupos-familiares/vincular', {
+        socioBaseId: Number(socioActual.id),
+        familiarId: Number(familiarSocio.id),
+        rolFamiliar,
+      });
+      await refrescarDatos();
+      const nomFam =
+        familiarSocio.nombreCompleto ||
+        `${familiarSocio.nombre || ''} ${familiarSocio.apellido || ''}`.trim();
+      showToast('success', 'Familiar vinculado', `${nomFam} fue incorporado al grupo familiar.`);
+      setSelectedSocioId('');
+    } catch (error: any) {
+      const msg = error?.response?.data?.message || 'No se pudo vincular al socio en la base de datos.';
+      setErrorMsg(Array.isArray(msg) ? msg.join(', ') : msg);
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const handleRemove = async (familiarId: string | number) => {
-    const restantes = familiaresArr.filter((f) => String(f.id) !== String(familiarId));
-
-    // ✅ Persistimos la desvinculación mediante actualizarSocio del contexto
-    await actualizarSocio({
-      ...socioActual,
-      esTitularFamilia: restantes.length > 0,
-      familiares: restantes,
-    } as any);
+    if (!grupoFamiliarId) return;
+    setErrorMsg('');
+    try {
+      await api.delete(`/grupos-familiares/${grupoFamiliarId}/integrantes/${Number(familiarId)}`);
+      await refrescarDatos();
+      showToast('info', 'Familiar desvinculado', 'El socio volvió a la modalidad de cuota individual.');
+    } catch (error: any) {
+      const msg = error?.response?.data?.message || 'No se pudo desvincular al familiar de la BD.';
+      setErrorMsg(Array.isArray(msg) ? msg.join(', ') : msg);
+    }
   };
 
   return (
@@ -151,7 +161,11 @@ export const FamiliarModal: React.FC<FamiliarModalProps> = ({ socio, onClose }) 
             <div className="relative z-10">
               <span className="text-[10px] font-bold uppercase tracking-wider text-red-300 flex items-center space-x-1">
                 <span className="w-1.5 h-1.5 rounded-full bg-red-400 inline-block" />
-                <span>Titular del Plan Familiar</span>
+                <span>
+                  {grupoFamiliarId
+                    ? `Grupo Familiar #${grupoFamiliarId}${rolGrupoFamiliar ? ` • ${rolGrupoFamiliar}` : ''}`
+                    : 'Titular del Plan Familiar'}
+                </span>
               </span>
               <h4 className="font-bold text-white text-base mt-0.5">{nombreTitularNorm}</h4>
               <p className="text-slate-200 text-xs mt-0.5">
@@ -229,32 +243,31 @@ export const FamiliarModal: React.FC<FamiliarModalProps> = ({ socio, onClose }) 
               onSubmit={handleSubmit}
               className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 p-4 rounded-lg border border-slate-200"
             >
-              <div className="sm:col-span-2">
-                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                  Nombre y Apellido Completo *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={nombreCompleto}
-                  onChange={(e) => setNombreCompleto(e.target.value)}
-                  placeholder="Ej. Carla Varela"
-                  className="w-full px-3 py-1.5 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none bg-white"
-                />
-              </div>
-
               <div>
                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                  DNI del Familiar *
+                  Socio sin Grupo Familiar *
                 </label>
-                <input
-                  type="text"
+                <select
                   required
-                  value={dni}
-                  onChange={(e) => setDni(e.target.value)}
-                  placeholder="Sin puntos ni espacios"
-                  className="w-full px-3 py-1.5 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none bg-white font-mono"
-                />
+                  value={selectedSocioId}
+                  onChange={(e) => setSelectedSocioId(e.target.value)}
+                  className="w-full px-3 py-1.5 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none bg-white"
+                >
+                  <option value="">
+                    {sociosSinGrupo.length === 0
+                      ? 'No hay socios disponibles sin grupo familiar'
+                      : 'Seleccionar socio...'}
+                  </option>
+                  {sociosSinGrupo.map((s) => {
+                    const nom = s.nombreCompleto || `${s.nombre || ''} ${s.apellido || ''}`.trim();
+                    const num = s.numeroSocio || s.id;
+                    return (
+                      <option key={s.id} value={String(s.id)}>
+                        #{num} - {nom} (DNI: {s.dni})
+                      </option>
+                    );
+                  })}
+                </select>
               </div>
 
               <div>
@@ -270,29 +283,13 @@ export const FamiliarModal: React.FC<FamiliarModalProps> = ({ socio, onClose }) 
                 </select>
               </div>
 
-              <div className="sm:col-span-2">
-                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                  Fecha de Nacimiento *
-                </label>
-                <input
-                  type="date"
-                  required
-                  value={fechaNacimiento}
-                  onChange={(e) => setFechaNacimiento(e.target.value)}
-                  className="w-full px-3 py-1.5 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none bg-white"
-                />
-                <p className="text-[10px] text-slate-500 mt-1">
-                  Nota: Por estatuto del club, los hijos menores de 18 años obtienen un descuento en el recibo
-                  unificado familiar.
-                </p>
-              </div>
-
               <div className="sm:col-span-2 text-right pt-2">
                 <button
                   type="submit"
-                  className="px-4 py-2 bg-[#2B6CB0] hover:bg-[#1A365D] text-white rounded font-bold text-xs transition-colors shadow-xs cursor-pointer"
+                  disabled={isSubmitting || sociosSinGrupo.length === 0}
+                  className="px-4 py-2 bg-[#2B6CB0] hover:bg-[#1A365D] disabled:bg-slate-300 disabled:cursor-not-allowed text-white rounded font-bold text-xs transition-colors shadow-xs cursor-pointer"
                 >
-                  Vincular al Grupo Familiar en BD
+                  {isSubmitting ? 'Vinculando...' : 'Vincular al Grupo Familiar en BD'}
                 </button>
               </div>
             </form>

@@ -57,11 +57,13 @@ export const SocioFormModal: React.FC<SocioFormModalProps> = ({
   // ✅ Nombres reales de los métodos expuestos por AppProvider
   const { agregarSocio, actualizarSocio, cobradores, showToast } = useClub();
 
-  const [nombreCompleto, setNombreCompleto] = useState('');
+  const [nombre, setNombre] = useState('');
+  const [apellido, setApellido] = useState('');
   const [dni, setDni] = useState('');
   const [email, setEmail] = useState('');
   const [telefono, setTelefono] = useState('');
   const [direccion, setDireccion] = useState('');
+  const [localidad, setLocalidad] = useState('');
   const [zonaCobro, setZonaCobro] = useState<number>(1);
   const [fechaNacimiento, setFechaNacimiento] = useState('');
   const [fechaIngreso, setFechaIngreso] = useState('');
@@ -70,14 +72,23 @@ export const SocioFormModal: React.FC<SocioFormModalProps> = ({
 
   useEffect(() => {
     if (socioToEdit) {
-      const nombreNorm =
-        socioToEdit.nombreCompleto ||
-        `${socioToEdit.nombre || ''} ${socioToEdit.apellido || ''}`.trim();
-      setNombreCompleto(nombreNorm);
+      if (socioToEdit.nombre || socioToEdit.apellido) {
+        setNombre(socioToEdit.nombre || '');
+        setApellido(socioToEdit.apellido || '');
+      } else if (socioToEdit.nombreCompleto) {
+        const partes = socioToEdit.nombreCompleto.trim().split(' ');
+        setNombre(partes[0] || '');
+        setApellido(partes.slice(1).join(' ') || '');
+      } else {
+        setNombre('');
+        setApellido('');
+      }
+
       setDni(socioToEdit.dni || '');
       setEmail(socioToEdit.email || '');
       setTelefono(socioToEdit.telefono || '');
       setDireccion(socioToEdit.direccion || '');
+      setLocalidad(socioToEdit.localidad || '');
       setZonaCobro(Number(socioToEdit.zonaCobro ?? 0));
       setFechaNacimiento(
         socioToEdit.fechaNacimiento ? socioToEdit.fechaNacimiento.slice(0, 10) : ''
@@ -86,11 +97,13 @@ export const SocioFormModal: React.FC<SocioFormModalProps> = ({
       const fechaAltaNorm = socioToEdit.fechaIngreso || socioToEdit.fechaAlta;
       setFechaIngreso(fechaAltaNorm ? fechaAltaNorm.slice(0, 10) : '');
     } else {
-      setNombreCompleto('');
+      setNombre('');
+      setApellido('');
       setDni('');
       setEmail('');
       setTelefono('');
       setDireccion('');
+      setLocalidad('');
       setZonaCobro(1);
       setFechaNacimiento('1998-05-15');
       setFechaIngreso(new Date().toISOString().split('T')[0]);
@@ -123,15 +136,20 @@ export const SocioFormModal: React.FC<SocioFormModalProps> = ({
     e.preventDefault();
     setErrorMsg('');
 
-    if (!nombreCompleto.trim() || !dni.trim() || !fechaNacimiento || !fechaIngreso) {
+    if (
+      !nombre.trim() ||
+      !apellido.trim() ||
+      !dni.trim() ||
+      !fechaNacimiento ||
+      !fechaIngreso
+    ) {
       setErrorMsg('Por favor complete todos los campos obligatorios.');
       return;
     }
 
-    // Separación para mantener compatibilidad con BD
-    const partesNombre = nombreCompleto.trim().split(' ');
-    const nombre = partesNombre[0];
-    const apellido = partesNombre.slice(1).join(' ') || partesNombre[0];
+    const nombreTrim = nombre.trim();
+    const apellidoTrim = apellido.trim();
+    const nombreCompleto = `${nombreTrim} ${apellidoTrim}`.trim();
     const categoriaCalculada: SocioCategoria = previewCalculation?.categoria || 'ACTIVO';
 
     setIsSubmitting(true);
@@ -140,13 +158,14 @@ export const SocioFormModal: React.FC<SocioFormModalProps> = ({
         // ✅ actualizarSocio recibe el objeto completo del socio como único argumento
         await actualizarSocio({
           ...socioToEdit,
-          nombre,
-          apellido,
-          nombreCompleto: nombreCompleto.trim(),
+          nombre: nombreTrim,
+          apellido: apellidoTrim,
+          nombreCompleto,
           dni: dni.trim(),
           email: email.trim(),
           telefono: telefono.trim(),
           direccion: direccion.trim(),
+          localidad: localidad.trim(),
           zonaCobro,
           fechaNacimiento,
           fechaAlta: fechaIngreso,
@@ -156,13 +175,14 @@ export const SocioFormModal: React.FC<SocioFormModalProps> = ({
         onClose();
       } else {
         await agregarSocio({
-          nombre,
-          apellido,
-          nombreCompleto: nombreCompleto.trim(),
+          nombre: nombreTrim,
+          apellido: apellidoTrim,
+          nombreCompleto,
           dni: dni.trim(),
           email: email.trim(),
           telefono: telefono.trim(),
           direccion: direccion.trim(),
+          localidad: localidad.trim(),
           zonaCobro,
           fechaNacimiento,
           fechaAlta: fechaIngreso,
@@ -240,16 +260,30 @@ export const SocioFormModal: React.FC<SocioFormModalProps> = ({
           )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="sm:col-span-2">
+            <div>
               <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                Nombre y Apellido Completo *
+                Nombre *
               </label>
               <input
                 type="text"
                 required
-                value={nombreCompleto}
-                onChange={(e) => setNombreCompleto(e.target.value)}
-                placeholder="Ej. Juan Pérez"
+                value={nombre}
+                onChange={(e) => setNombre(e.target.value)}
+                placeholder="Ej. Juan"
+                className="w-full px-3 py-2 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                Apellido *
+              </label>
+              <input
+                type="text"
+                required
+                value={apellido}
+                onChange={(e) => setApellido(e.target.value)}
+                placeholder="Ej. Pérez"
                 className="w-full px-3 py-2 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none"
               />
             </div>
@@ -343,7 +377,7 @@ export const SocioFormModal: React.FC<SocioFormModalProps> = ({
               />
             </div>
 
-            <div className="sm:col-span-2">
+            <div>
               <label className="block text-[11px] font-semibold text-slate-700 mb-1">
                 Dirección / Domicilio para Cobrador
               </label>
@@ -352,6 +386,19 @@ export const SocioFormModal: React.FC<SocioFormModalProps> = ({
                 value={direccion}
                 onChange={(e) => setDireccion(e.target.value)}
                 placeholder="Calle, número, piso y depto"
+                className="w-full px-3 py-2 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                Localidad
+              </label>
+              <input
+                type="text"
+                value={localidad}
+                onChange={(e) => setLocalidad(e.target.value)}
+                placeholder="Ej. San Lorenzo"
                 className="w-full px-3 py-2 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none"
               />
             </div>

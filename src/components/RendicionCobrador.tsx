@@ -1,51 +1,191 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   FileSpreadsheet,
   PlusCircle,
   FileCheck,
   ShieldCheck,
+  RefreshCw,
+  CheckCircle2,
+  Clock,
+  UserCheck,
 } from 'lucide-react';
 import { useClub } from '../context/AppProvider';
 import { useApi } from '../hooks/useApi';
+import api from '../api/axios';
+
+export const normalizeRendicionData = (r: any, cobradoresList: any[] = []): any => {
+  const cobradorObj =
+    r.cobrador && typeof r.cobrador === 'object'
+      ? r.cobrador
+      : cobradoresList.find((c) => String(c.id) === String(r.cobradorId)) ||
+        cobradoresList.find((c) => Number(c.zonaAsignada ?? c.zona) === Number(r.zonaCobro)) ||
+        {};
+
+  const cobradorId = r.cobradorId ?? cobradorObj.id;
+  const cobradorNombre =
+    r.cobradorNombre ||
+    cobradorObj.nombreCompleto ||
+    (cobradorObj.nombre && cobradorObj.apellido
+      ? `${cobradorObj.nombre} ${cobradorObj.apellido}`.trim()
+      : cobradorObj.nombre || cobradorObj.apellido) ||
+    (cobradorId ? `Cobrador #${cobradorId}` : 'Cobrador de Zona');
+
+  const zonaCobro = Number(
+    r.zonaCobro ??
+    cobradorObj.zonaAsignada ??
+    cobradorObj.zona ??
+    0
+  );
+
+  const detalles = Array.isArray(r.detalles) ? r.detalles : [];
+  const cuponesIds = detalles
+    .map((d: any) => String(d.cuponId ?? d.cupon?.id))
+    .filter(Boolean);
+
+  const totalCobrado = Number(r.totalCobrado ?? r.montoRecaudado ?? 0);
+  const comisionMonto = Number(r.montoComisionCobrador ?? r.comisionCalculada ?? 0);
+  const netoClub = Number(r.netoRendidoClub ?? r.montoNeto ?? 0);
+  const estado = (r.estado || 'PENDIENTE').toUpperCase();
+
+  const totalCupones =
+    cuponesIds.length > 0
+      ? cuponesIds.length
+      : Array.isArray(r.cuponesRendidosIds)
+      ? r.cuponesRendidosIds.length
+      : Array.isArray(r.recibosCobradosIds)
+      ? r.recibosCobradosIds.length
+      : detalles.length;
+
+  return {
+    ...r,
+    id: r.id,
+    cobradorId,
+    cobrador: cobradorObj,
+    cobradorNombre,
+    zonaCobro,
+    totalCobrado,
+    montoRecaudado: totalCobrado,
+    montoComisionCobrador: comisionMonto,
+    comisionCalculada: comisionMonto,
+    netoRendidoClub: netoClub,
+    montoNeto: netoClub,
+    estado,
+    detalles,
+    cuponesRendidosIds: cuponesIds.length > 0 ? cuponesIds : r.cuponesRendidosIds || [],
+    recibosCobradosIds: cuponesIds.length > 0 ? cuponesIds : r.recibosCobradosIds || [],
+    totalCupones,
+  };
+};
 
 export const RendicionCobrador: React.FC = () => {
-  // ✅ Extraemos únicamente lo que existe en AppProvider
   const {
     rendiciones: initialRendiciones,
     cupones,
     cobradores,
     currentUser,
     showToast,
+    refrescarDatos,
   } = useClub();
 
-  // ✅ Conexión directa a /rendiciones y estado local sincronizado con el contexto
   const rendicionesApi = useApi('/rendiciones');
-  const [rendicionesList, setRendicionesList] = useState<any[]>(initialRendiciones);
+  const [rendicionesList, setRendicionesList] = useState<any[]>([]);
+  const [loading, setLoading] = useState(false);
 
-  useEffect(() => {
-    setRendicionesList(initialRendiciones);
-  }, [initialRendiciones]);
+  // Zona inicial seleccionada (0 a 3)
+  const initialZone =
+    currentUser?.role === 'COBRADOR' && currentUser?.zonaAsignada !== undefined
+      ? Number(currentUser.zonaAsignada)
+      : 1;
 
-  const [selectedZona, setSelectedZona] = useState<number>(currentUser?.zonaAsignada ?? 1);
+  const [selectedZona, setSelectedZona] = useState<number>(initialZone);
   const [selectedCuponesIds, setSelectedCuponesIds] = useState<string[]>([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
 
-  // ✅ Obtener el cobrador usando zonaAsignada y normalizar porcentajeComision sin NaN
-  const cobradorActual = cobradores.find(
+  // Cobradores válidos para rendición (Zonas 0 a 3)
+  const cobradoresDisponibles = cobradores.filter(
+    (c) => Number(c.zonaAsignada ?? (c as any).zona ?? -1) >= 0
+  );
+
+  // Cobradores válidos para rendición domiciliaria (Zonas 1 a 3)
+  const cobradoresDomiciliarios = cobradores.filter(
+    (c) => Number(c.zonaAsignada ?? (c as any).zona ?? 0) > 0
+  );
+
+  // Carga directa y fresca de rendiciones desde la API backend
+  const fetchRendiciones = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await api.get('/rendiciones');
+      const data = res.data?.data || res.data || [];
+      const list = Array.isArray(data) ? data : [];
+      const normalized = list.map((r: any) => normalizeRendicionData(r, cobradores));
+      setRendicionesList(normalized);
+    } catch (error) {
+      console.error('Error al cargar rendiciones:', error);
+    } finally {
+      setLoading(false);
+    }
+  }, [cobradores]);
+
+  // Sincronización inicial
+  useEffect(() => {
+    if (initialRendiciones && initialRendiciones.length > 0) {
+      setRendicionesList(initialRendiciones.map((r) => normalizeRendicionData(r, cobradores)));
+    } else {
+      fetchRendiciones();
+    }
+  }, [initialRendiciones, cobradores, fetchRendiciones]);
+
+  // Si el usuario es cobrador, fijar su zona
+  useEffect(() => {
+    if (currentUser?.role === 'COBRADOR' && currentUser?.zonaAsignada !== undefined) {
+      setSelectedZona(Number(currentUser.zonaAsignada));
+    }
+  }, [currentUser]);
+
+  // Cobrador responsable asignado estrictamente por la zona
+  const cobradorActual = cobradoresDisponibles.find(
     (c) => Number(c.zonaAsignada ?? (c as any).zona) === Number(selectedZona)
   );
+
   const rawComision = Number(
     cobradorActual?.porcentajeComision ??
       (cobradorActual as any)?.comisionPorcentaje ??
-      0.1
+      (Number(selectedZona) === 0 ? 0 : 10)
   );
   const porcentajeComision = rawComision > 1 ? rawComision / 100 : rawComision;
 
-  // Cupones pagados de la zona elegida
+  const nombreCobradorResponsable = cobradorActual
+    ? cobradorActual.nombreCompleto ||
+      `${cobradorActual.nombre || ''} ${cobradorActual.apellido || ''}`.trim()
+    : Number(selectedZona) === 0
+    ? 'Sede Central (Administración)'
+    : currentUser?.role === 'COBRADOR' && currentUser?.nombreCompleto
+    ? currentUser.nombreCompleto
+    : `Cobrador Zona ${selectedZona}`;
+
+  // Obtener IDs de todos los cupones que ya fueron rendidos en planillas anteriores
+  const yaRendidosIds = new Set<string>();
+  rendicionesList.forEach((r) => {
+    const ids = r.cuponesRendidosIds || r.recibosCobradosIds || [];
+    if (Array.isArray(ids)) {
+      ids.forEach((id: any) => yaRendidosIds.add(String(id)));
+    }
+    if (Array.isArray(r.detalles)) {
+      r.detalles.forEach((d: any) => {
+        const cId = d.cuponId ?? d.cupon?.id;
+        if (cId) yaRendidosIds.add(String(cId));
+      });
+    }
+  });
+
+  // Cupones de la zona elegida que aún no han sido rendidos (disponibles para liquidar)
   const cuponesDeLaZona = cupones.filter((c) => {
     const zonaCupon = Number(c.zonaCobro ?? (c as any).zona ?? 0);
-    const estadoCupon = c.estadoPago || (c as any).estado;
-    return zonaCupon === Number(selectedZona) && estadoCupon === 'PAGADO';
+    const estadoCupon = (c.estadoPago || (c as any).estado || 'PENDIENTE').toUpperCase();
+    if (yaRendidosIds.has(String(c.id))) return false;
+    if (estadoCupon === 'ANULADO' || estadoCupon === 'DEVUELTO') return false;
+    return zonaCupon === Number(selectedZona);
   });
 
   const toggleSelectCupon = (id: string) => {
@@ -69,30 +209,36 @@ export const RendicionCobrador: React.FC = () => {
   const comisionCalculada = Math.round(totalCobradoCalculado * porcentajeComision);
   const netoClub = totalCobradoCalculado - comisionCalculada;
 
-  // ✅ Creación de rendición mediante rendicionesApi.create
+  // Creación de nueva rendición semanal en backend
   const handleCrearRendicion = async (e: React.FormEvent) => {
     e.preventDefault();
     if (selectedCuponesIds.length === 0) return;
 
-    const cobradorNombre = cobradorActual
-      ? cobradorActual.nombreCompleto ||
-        `${cobradorActual.nombre || ''} ${cobradorActual.apellido || ''}`.trim()
-      : currentUser?.nombreCompleto || 'Cobrador de Zona';
+    if (!cobradorActual) {
+      showToast('error', 'Cobrador no encontrado', 'No hay un cobrador oficial asignado a esta zona.');
+      return;
+    }
+
+    const formatLocalDate = (date: Date) => {
+      const year = date.getFullYear();
+      const month = String(date.getMonth() + 1).padStart(2, '0');
+      const day = String(date.getDate()).padStart(2, '0');
+      return `${year}-${month}-${day}`;
+    };
 
     const hoy = new Date();
     const hace7Dias = new Date(hoy);
     hace7Dias.setDate(hoy.getDate() - 7);
-    const hoyStr = hoy.toISOString().split('T')[0];
-    const inicioStr = hace7Dias.toISOString().split('T')[0];
+    const hoyStr = formatLocalDate(hoy);
+    const inicioStr = formatLocalDate(hace7Dias);
 
-    const cobradorIdNum = Number(cobradorActual?.id || currentUser?.cobradorId || 1);
     const dto = {
-      cobradorId: cobradorIdNum,
+      cobradorId: Number(cobradorActual.id),
       semanaInicio: inicioStr,
       semanaFin: hoyStr,
       detalles: selectedCuponesIds.map((id) => {
         const cup = cupones.find((c) => String(c.id) === String(id));
-        const monto = Number(cup?.totalPagar ?? (cup as any)?.montoTotal ?? 0);
+        const monto = Number(cup?.totalPagar ?? (cup as any)?.montoTotal ?? (cup as any)?.monto ?? 0);
         return {
           cuponId: Number(id),
           importeCobrado: monto,
@@ -102,60 +248,53 @@ export const RendicionCobrador: React.FC = () => {
       esUltimaSemanaDelMes: false,
     };
 
-    const nuevaRendicion: any = {
-      cobradorId: String(cobradorIdNum),
-      cobradorNombre,
-      zonaCobro: Number(selectedZona),
-      fechaRendicion: hoyStr,
-      periodoFecha: `${inicioStr} al ${hoyStr}`,
-      semanaInicio: inicioStr,
-      semanaFin: hoyStr,
-      cuponesRendidosIds: selectedCuponesIds,
-      recibosCobradosIds: selectedCuponesIds,
-      totalCobrado: totalCobradoCalculado,
-      montoRecaudado: totalCobradoCalculado,
-      montoComisionCobrador: comisionCalculada,
-      comisionCalculada: comisionCalculada,
-      netoRendidoClub: netoClub,
-      montoNeto: netoClub,
-      estado: 'PENDIENTE',
-    };
-
     try {
       const creada = await rendicionesApi.create(dto);
-      const guardada = {
-        ...nuevaRendicion,
-        ...(creada || {}),
-        id: creada?.id || Date.now(),
-      };
-      setRendicionesList((prev) => [guardada, ...prev]);
+      const guardada = normalizeRendicionData(
+        creada || { ...dto, id: Date.now() },
+        cobradores
+      );
+      setRendicionesList((prev) => [guardada, ...prev.filter((r) => r.id !== guardada.id)]);
       showToast(
         'success',
-        'Rendición generada',
+        'Rendición generada con éxito',
         `Planilla semanal emitida por $${totalCobradoCalculado.toLocaleString('es-AR')}.`
       );
       setSelectedCuponesIds([]);
       setIsModalOpen(false);
-    } catch (error) {
-      showToast('error', 'Error al generar rendición', 'No se pudo registrar la liquidación en la BD.');
+      await fetchRendiciones();
+      await refrescarDatos();
+    } catch (error: any) {
+      console.error('Error al generar rendición:', error);
+      const errMsg =
+        error?.response?.data?.message || 'No se pudo registrar la liquidación en la base de datos.';
+      showToast(
+        'error',
+        'Error al generar rendición',
+        Array.isArray(errMsg) ? errMsg.join(', ') : errMsg
+      );
     }
   };
 
-  // ✅ Aprobación de rendición mediante rendicionesApi.update
+  // Aprobación de liquidación por parte de Secretaría / Tesorería (PATCH /api/rendiciones/:id)
   const handleAprobarRendicion = async (rend: any) => {
-    const actualizada = {
-      ...rend,
-      estado: 'APROBADA',
-    };
-
     try {
-      await rendicionesApi.update(rend.id, actualizada);
+      await api.patch(`/rendiciones/${rend.id}`, { estado: 'APROBADA' });
       setRendicionesList((prev) =>
-        prev.map((item) => (String(item.id) === String(rend.id) ? actualizada : item))
+        prev.map((item) =>
+          String(item.id) === String(rend.id) ? { ...item, estado: 'APROBADA' } : item
+        )
       );
-      showToast('success', 'Rendición aprobada', `Liquidación N° ${rend.id} validada por Secretaría.`);
-    } catch (error) {
-      showToast('error', 'Error al aprobar', 'No se pudo actualizar el estado de la rendición.');
+      showToast(
+        'success',
+        'Liquidación aprobada',
+        `Planilla N° ${rend.id} validada y aprobada por Secretaría en la BD.`
+      );
+    } catch (error: any) {
+      console.error('Error al aprobar liquidación:', error);
+      const errMsg =
+        error?.response?.data?.message || 'No se pudo actualizar el estado de la rendición en la BD.';
+      showToast('error', 'Error al aprobar', Array.isArray(errMsg) ? errMsg.join(', ') : errMsg);
     }
   };
 
@@ -170,45 +309,6 @@ export const RendicionCobrador: React.FC = () => {
     return nombreCob ? `Zona ${zonaCobro} - ${nombreCob}` : `Zona ${zonaCobro}`;
   };
 
-  const getNombreCobrador = (rend: any): string => {
-    // 1. Si la rendición trae la relación cobrador (objeto desde la API)
-    if (rend.cobrador) {
-      const nombreCompleto =
-        rend.cobrador.nombreCompleto ||
-        `${rend.cobrador.nombre || ''} ${rend.cobrador.apellido || ''}`.trim();
-      if (nombreCompleto) return nombreCompleto;
-    }
-
-    // 2. Si ya trae cobradorNombre asignado
-    if (rend.cobradorNombre && typeof rend.cobradorNombre === 'string' && rend.cobradorNombre.trim()) {
-      return rend.cobradorNombre.trim();
-    }
-
-    // 3. Buscar en la lista de cobradores del contexto por cobradorId
-    const targetId = rend.cobradorId || rend.cobrador?.id;
-    if (targetId) {
-      const c = cobradores.find((cob) => String(cob.id) === String(targetId));
-      if (c) {
-        const nombreCompleto = c.nombreCompleto || `${c.nombre || ''} ${c.apellido || ''}`.trim();
-        if (nombreCompleto) return nombreCompleto;
-      }
-    }
-
-    // 4. Buscar en la lista de cobradores por zonaCobro
-    const zonaNum = Number(rend.zonaCobro ?? rend.cobrador?.zona ?? 0);
-    if (zonaNum > 0) {
-      const c = cobradores.find(
-        (cob) => Number(cob.zonaAsignada ?? (cob as any).zona) === zonaNum
-      );
-      if (c) {
-        const nombreCompleto = c.nombreCompleto || `${c.nombre || ''} ${c.apellido || ''}`.trim();
-        if (nombreCompleto) return nombreCompleto;
-      }
-    }
-
-    return 'Cobrador de Zona';
-  };
-
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -216,7 +316,7 @@ export const RendicionCobrador: React.FC = () => {
         <div>
           <div className="flex items-center space-x-2 mb-1">
             <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold tracking-wide uppercase bg-amber-600 text-white">
-              Liquidación Semanal
+              Liquidación Semanal BD
             </span>
             <span className="text-xs text-slate-500 font-medium">10% Comisión Oficial</span>
           </div>
@@ -225,17 +325,29 @@ export const RendicionCobrador: React.FC = () => {
             <span>Rendición de Cobradores de Zona</span>
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Cálculo estatutario de la comisión del 10% para cobradores domiciliarios y depósito neto a secretaría.
+            Cálculo estatutario de la comisión para cobradores domiciliarios y aprobación de depósito neto a secretaría.
           </p>
         </div>
 
-        <button
-          onClick={() => setIsModalOpen(true)}
-          className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded-lg shadow-sm transition-colors flex items-center space-x-1.5 cursor-pointer"
-        >
-          <PlusCircle className="w-4 h-4" />
-          <span>Generar Nueva Rendición Semanal</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={fetchRendiciones}
+            disabled={loading}
+            className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-lg transition-colors flex items-center space-x-1.5 cursor-pointer disabled:opacity-50"
+            title="Recargar planillas desde la base de datos"
+          >
+            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+            <span>Actualizar</span>
+          </button>
+
+          <button
+            onClick={() => setIsModalOpen(true)}
+            className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded-lg shadow-sm transition-colors flex items-center space-x-1.5 cursor-pointer"
+          >
+            <PlusCircle className="w-4 h-4" />
+            <span>Generar Nueva Rendición Semanal</span>
+          </button>
+        </div>
       </div>
 
       {/* Lista de Rendiciones */}
@@ -246,7 +358,9 @@ export const RendicionCobrador: React.FC = () => {
 
         {rendicionesList.length === 0 ? (
           <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-xs text-slate-400">
-            No hay planillas de rendición registradas todavía.
+            {loading
+              ? 'Cargando planillas desde la base de datos...'
+              : 'No hay planillas de rendición registradas todavía.'}
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -256,8 +370,7 @@ export const RendicionCobrador: React.FC = () => {
               const cobradoBruto = Number(rend.totalCobrado ?? rend.montoRecaudado ?? 0);
               const comisionMonto = Number(rend.montoComisionCobrador ?? rend.comisionCalculada ?? 0);
               const netoClubMonto = Number(rend.netoRendidoClub ?? rend.montoNeto ?? 0);
-              const listaIds = rend.cuponesRendidosIds || rend.recibosCobradosIds || [];
-              const cantidadCupones = Array.isArray(listaIds) ? listaIds.length : 0;
+              const cantidadCupones = Number(rend.totalCupones ?? 0);
 
               return (
                 <div
@@ -270,11 +383,23 @@ export const RendicionCobrador: React.FC = () => {
                         RENDICIÓN N° {rend.id}
                       </span>
                       <span
-                        className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
-                          isAprobada ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                        className={`inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
+                          isAprobada
+                            ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                            : 'bg-amber-100 text-amber-800 border border-amber-300'
                         }`}
                       >
-                        {isAprobada ? 'APROBADA POR SECRETARÍA' : 'PENDIENTE DE VALIDACIÓN'}
+                        {isAprobada ? (
+                          <>
+                            <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                            <span>APROBADA POR SECRETARÍA</span>
+                          </>
+                        ) : (
+                          <>
+                            <Clock className="w-3 h-3 text-amber-600" />
+                            <span>PENDIENTE DE VALIDACIÓN</span>
+                          </>
+                        )}
                       </span>
                     </div>
 
@@ -284,7 +409,7 @@ export const RendicionCobrador: React.FC = () => {
                     <p className="text-xs text-slate-500 mb-3">
                       {zonaNombre} • Período:{' '}
                       {rend.semanaInicio
-                        ? `${rend.semanaInicio} al ${rend.semanaFin}`
+                        ? `${String(rend.semanaInicio).slice(0, 10)} al ${String(rend.semanaFin).slice(0, 10)}`
                         : rend.periodoFecha || 'Semanal'}
                     </p>
 
@@ -311,15 +436,24 @@ export const RendicionCobrador: React.FC = () => {
 
                   {/* Footer action */}
                   <div className="pt-2 flex justify-between items-center border-t border-slate-100 text-[11px] text-slate-500">
-                    <span>Fecha: {rend.fechaRendicion ? rend.fechaRendicion.slice(0, 10) : 'N/A'}</span>
-                    {!isAprobada && currentUser?.role === 'ADMIN' && (
+                    <span>
+                      Fecha:{' '}
+                      {rend.fechaRendicion ? String(rend.fechaRendicion).slice(0, 10) : 'Registrada'}
+                    </span>
+                    {!isAprobada ? (
                       <button
                         onClick={() => handleAprobarRendicion(rend)}
-                        className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded font-bold text-xs transition-colors flex items-center space-x-1 cursor-pointer"
+                        className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded font-bold text-xs transition-colors flex items-center space-x-1 cursor-pointer shadow-xs"
+                        title="Aprobar liquidación de la rendición"
                       >
                         <ShieldCheck className="w-3.5 h-3.5" />
                         <span>Aprobar Liquidación</span>
                       </button>
+                    ) : (
+                      <span className="inline-flex items-center space-x-1 text-emerald-700 font-bold text-xs">
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                        <span>Liquidación Aprobada</span>
+                      </span>
                     )}
                   </div>
                 </div>
@@ -356,41 +490,58 @@ export const RendicionCobrador: React.FC = () => {
                   </label>
                   <select
                     value={selectedZona}
+                    disabled={currentUser?.role === 'COBRADOR'}
                     onChange={(e) => {
                       setSelectedZona(Number(e.target.value));
                       setSelectedCuponesIds([]);
                     }}
-                    className="w-full px-3 py-2 border border-slate-300 rounded text-xs bg-white focus:outline-none"
+                    className="w-full px-3 py-2 border border-slate-300 rounded text-xs bg-white focus:outline-none disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
                   >
-                    <option value={0}>Zona 0 - Sede Central (Ventanilla)</option>
-                    {cobradores.map((c) => {
-                      const zNum = Number(c.zonaAsignada ?? (c as any).zona ?? 0);
-                      const nomCob =
-                        c.nombreCompleto || `${c.nombre || ''} ${c.apellido || ''}`.trim();
-                      return (
-                        <option key={c.id} value={zNum}>
-                          Zona {zNum} - {nomCob}
-                        </option>
-                      );
-                    })}
+                    {!cobradoresDisponibles.some(
+                      (c) => Number(c.zonaAsignada ?? (c as any).zona) === 0
+                    ) && (
+                      <option value={0}>Zona 0 - Sede Central</option>
+                    )}
+                    {cobradoresDisponibles
+                      .sort(
+                        (a, b) =>
+                          Number(a.zonaAsignada ?? (a as any).zona ?? 0) -
+                          Number(b.zonaAsignada ?? (b as any).zona ?? 0)
+                      )
+                      .map((c) => {
+                        const zNum = Number(c.zonaAsignada ?? (c as any).zona ?? 0);
+                        const nomCob =
+                          c.nombreCompleto || `${c.nombre || ''} ${c.apellido || ''}`.trim();
+                        return (
+                          <option key={c.id} value={zNum}>
+                            {zNum === 0
+                              ? `Zona 0 - ${nomCob || 'Sede Central'}`
+                              : `Zona ${zNum} - ${nomCob}`}
+                          </option>
+                        );
+                      })}
                   </select>
                 </div>
 
+                {/* Campo no modificable: Cobrador Responsable */}
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Cobrador Responsable:
+                  <label className="block text-xs font-semibold text-slate-700 mb-1 flex items-center justify-between">
+                    <span>Cobrador Responsable:</span>
+                    <span className="text-[10px] text-slate-400 font-normal">
+                      (No modificable • Asignado a la Zona)
+                    </span>
                   </label>
-                  <input
-                    type="text"
-                    readOnly
-                    value={
-                      cobradorActual
-                        ? cobradorActual.nombreCompleto ||
-                          `${cobradorActual.nombre || ''} ${cobradorActual.apellido || ''}`.trim()
-                        : currentUser?.nombreCompleto || 'Cobrador de Zona'
-                    }
-                    className="w-full px-3 py-2 border border-slate-200 bg-slate-100 rounded text-xs text-slate-600 font-semibold"
-                  />
+                  <div className="w-full px-3 py-2 border border-slate-200 bg-slate-100 rounded text-xs text-slate-700 font-bold flex items-center justify-between select-none cursor-not-allowed">
+                    <div className="flex items-center space-x-1.5 truncate">
+                      <UserCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span className="truncate">{nombreCobradorResponsable}</span>
+                    </div>
+                    {cobradorActual && (
+                      <span className="text-[10px] bg-slate-200 text-slate-600 px-2 py-0.5 rounded font-mono shrink-0 ml-1">
+                        {Math.round(porcentajeComision * 100)}% Comisión
+                      </span>
+                    )}
+                  </div>
                 </div>
               </div>
 
@@ -398,7 +549,7 @@ export const RendicionCobrador: React.FC = () => {
               <div>
                 <div className="flex justify-between items-center mb-2">
                   <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
-                    Seleccionar Cupones Cobrados en la Semana:
+                    Seleccionar Cupones a Rendir en la Semana:
                   </label>
                   {cuponesDeLaZona.length > 0 && (
                     <button
@@ -415,14 +566,15 @@ export const RendicionCobrador: React.FC = () => {
 
                 {cuponesDeLaZona.length === 0 ? (
                   <p className="text-slate-400 italic bg-slate-50 p-4 rounded text-center border border-dashed border-slate-200 text-xs">
-                    No hay cupones cobrados pendientes de rendición en esta zona.
+                    No hay cupones pendientes de rendición en esta zona.
                   </p>
                 ) : (
                   <div className="max-h-48 overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-lg p-2 bg-slate-50">
                     {cuponesDeLaZona.map((c) => {
                       const cuponIdStr = String(c.id);
                       const isChecked = selectedCuponesIds.includes(cuponIdStr);
-                      const monto = Number(c.totalPagar || (c as any).montoTotal || 0);
+                      const monto = Number(c.totalPagar || (c as any).montoTotal || (c as any).monto || 0);
+                      const estado = (c.estadoPago || (c as any).estado || 'PENDIENTE').toUpperCase();
 
                       return (
                         <label
@@ -434,21 +586,32 @@ export const RendicionCobrador: React.FC = () => {
                               type="checkbox"
                               checked={isChecked}
                               onChange={() => toggleSelectCupon(cuponIdStr)}
-                              className="w-4 h-4 text-amber-600 rounded focus:ring-0"
+                              className="w-4 h-4 text-amber-600 rounded focus:ring-0 cursor-pointer"
                             />
                             <div>
                               <strong className="text-slate-900 block">
                                 {c.socioNombre || `Socio ID: ${c.socioId}`}
                               </strong>
                               <span className="text-[11px] text-slate-500 font-mono">
-                                {c.numeroComprobante || `CUP-${c.id}`} •{' '}
+                                {c.numeroComprobante || `REC-${c.id}`} •{' '}
                                 {c.periodoMes || (c as any).periodo}
                               </span>
                             </div>
                           </div>
-                          <span className="font-mono font-bold text-slate-800">
-                            ${monto.toLocaleString('es-AR')}
-                          </span>
+                          <div className="flex items-center space-x-2">
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${
+                                estado === 'PAGADO'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : 'bg-amber-100 text-amber-800'
+                              }`}
+                            >
+                              {estado}
+                            </span>
+                            <span className="font-mono font-bold text-slate-800">
+                              ${monto.toLocaleString('es-AR')}
+                            </span>
+                          </div>
                         </label>
                       );
                     })}
@@ -483,7 +646,7 @@ export const RendicionCobrador: React.FC = () => {
                 <button
                   type="submit"
                   disabled={selectedCuponesIds.length === 0}
-                  className="px-4 py-2 bg-amber-600 hover:bg-amber-700 disabled:bg-slate-300 text-white rounded text-xs font-bold transition-colors shadow-xs cursor-pointer"
+                  className="px-4 py-2 bg-amber-600 hover:bg-amber-700 disabled:bg-slate-300 text-white rounded text-xs font-bold transition-colors shadow-xs cursor-pointer disabled:cursor-not-allowed"
                 >
                   Emitir y Enviar Rendición a BD
                 </button>

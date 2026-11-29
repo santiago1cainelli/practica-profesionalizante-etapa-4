@@ -8,11 +8,12 @@ import { useApi } from '../hooks/useApi';
 interface ReciboModalProps {
   cupon: cupones | any | null;
   onClose: () => void;
+  onCuponUpdated?: (updatedCupon: any) => void;
 }
 
-export const ReciboModal: React.FC<ReciboModalProps> = ({ cupon, onClose }) => {
-  // ✅ Extraemos únicamente lo que existe en AppProvider
-  const { currentUser, cobradores, showToast } = useClub();
+export const ReciboModal: React.FC<ReciboModalProps> = ({ cupon, onClose, onCuponUpdated }) => {
+  // ✅ Extraemos lo necesario de AppProvider, incluyendo socios para resolver nombre y DNI
+  const { currentUser, cobradores, socios, showToast } = useClub();
   const cuponesApi = useApi('/cupones');
 
   const [mounted, setMounted] = useState(false);
@@ -32,17 +33,31 @@ export const ReciboModal: React.FC<ReciboModalProps> = ({ cupon, onClose }) => {
 
   if (!cuponActual || !mounted) return null;
 
-  // Normalización de datos del cupón según la estructura de la API / BD SQL
-  const numeroComprobanteNorm = cuponActual.numeroComprobante || `REC-${cuponActual.id}`;
-  const socioNombreNorm = cuponActual.socioNombre || `Socio ID: ${cuponActual.socioId}`;
-  const socioDniNorm = cuponActual.socioDni || 'N/A';
+  // Normalización de datos del socio y cupón según la estructura de la API / BD SQL
+  const socioObj =
+    cuponActual.socio && typeof cuponActual.socio === 'object'
+      ? cuponActual.socio
+      : (socios && socios.find((s: any) => String(s.id) === String(cuponActual.socioId))) || {};
+
+  const socioIdNorm = cuponActual.socioId ?? socioObj.id;
+
+  const socioNombreNorm =
+    cuponActual.socioNombre ||
+    socioObj.nombreCompleto ||
+    (socioObj.nombre && socioObj.apellido
+      ? `${socioObj.nombre} ${socioObj.apellido}`.trim()
+      : socioObj.nombre || socioObj.apellido) ||
+    (socioIdNorm ? `Socio #${socioIdNorm}` : 'Socio Titular');
+
+  const socioDniNorm = cuponActual.socioDni || socioObj.dni || 'N/A';
+  const numeroComprobanteNorm = cuponActual.numeroComprobante || `REC-${String(cuponActual.id ?? '000000').padStart(6, '0')}`;
   const periodoMesNorm = cuponActual.periodoMes || cuponActual.periodo || 'Período en curso';
   const fechaVencimientoNorm = cuponActual.fechaVencimiento || '10 de cada mes';
   const totalPagarNorm = Number(cuponActual.totalPagar || cuponActual.montoTotal || 0);
   const cuotaSocialBaseNorm = Number(cuponActual.cuotaSocialBase || cuponActual.montoCuotaSocial || 0);
   const costoCasilleroNorm = Number(cuponActual.montoCasillero || cuponActual.costoCasillero || 0);
   const descuentoFamiliarNorm = Number(cuponActual.descuentoFamiliar || 0);
-  const estadoPagoNorm = cuponActual.estadoPago || cuponActual.estado || 'PENDIENTE';
+  const estadoPagoNorm = (cuponActual.estadoPago || cuponActual.estado || 'PENDIENTE').toUpperCase();
 
   // ✅ Resolución de Zona usando zonaAsignada (definido en AppContext)
   const zonaNum = Number(cuponActual.zonaCobro ?? cuponActual.zona ?? 0);
@@ -99,6 +114,7 @@ export const ReciboModal: React.FC<ReciboModalProps> = ({ cupon, onClose }) => {
     const actualizado = {
       ...cuponActual,
       estadoPago: 'PAGADO',
+      estado: 'PAGADO',
       metodoPago: metodo,
       fechaPago: new Date().toISOString().split('T')[0],
       cobradorId: currentUser?.id || cuponActual.cobradorId,
@@ -107,7 +123,10 @@ export const ReciboModal: React.FC<ReciboModalProps> = ({ cupon, onClose }) => {
     try {
       await cuponesApi.update(cuponActual.id, actualizado);
       setCuponActual(actualizado);
-      showToast('success', 'Pago registrado', `Comprobante ${numeroComprobanteNorm} asentado como PAGADO.`);
+      if (onCuponUpdated) {
+        onCuponUpdated(actualizado);
+      }
+      showToast('success', 'Pago registrado', `Comprobante ${numeroComprobanteNorm} asentado como PAGADO en la BD.`);
     } catch (error) {
       showToast('error', 'Error al registrar pago', 'No se pudo actualizar el comprobante en el servidor.');
     }
@@ -228,6 +247,13 @@ export const ReciboModal: React.FC<ReciboModalProps> = ({ cupon, onClose }) => {
                     </td>
                   </tr>
                 ))}
+                {(!cuponActual.detalleActividades || cuponActual.detalleActividades.length === 0) && cuponActual.detalle && (
+                  <tr className="bg-slate-50/50">
+                    <td colSpan={2} className="p-2 text-[11px] text-slate-600 italic">
+                      Detalle: {cuponActual.detalle}
+                    </td>
+                  </tr>
+                )}
                 {costoCasilleroNorm > 0 && (
                   <tr>
                     <td className="p-2 text-slate-700">Alquiler de Casillero Individual Mensual</td>

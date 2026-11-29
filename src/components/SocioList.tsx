@@ -63,15 +63,35 @@ export const SocioList: React.FC = () => {
     return nomCob ? `Zona ${zonaNum} - ${nomCob}` : `Zona ${zonaNum}`;
   };
 
-  // ✅ Helper para obtener los familiares vinculados por grupoFamiliarId sin usar socio.familiares
+  // ✅ Helper para obtener el ID de grupo familiar y los familiares vinculados
+  const getGrupoFamiliarId = (socio: socios | any) =>
+    socio.grupoFamiliarId ?? socio.grupoFamiliar?.id ?? null;
+
   const getFamiliaresDelSocio = (socio: socios | any) => {
-    const grupoId = socio.grupoFamiliarId;
-    if (!grupoId) return [];
-    return socios.filter(
+    const grupoId = getGrupoFamiliarId(socio);
+    if (!grupoId) {
+      return Array.isArray(socio.familiares) ? socio.familiares : [];
+    }
+    const delPadron = socios.filter(
       (s) =>
         String(s.id) !== String(socio.id) &&
-        String((s as any).grupoFamiliarId || '') === String(grupoId)
+        String(getGrupoFamiliarId(s) ?? '') === String(grupoId)
     );
+    if (delPadron.length > 0) return delPadron;
+    return Array.isArray(socio.familiares) ? socio.familiares : [];
+  };
+
+  const formatRolFamiliar = (rol?: string | null) => {
+    switch ((rol || '').toUpperCase()) {
+      case 'TITULAR':
+        return 'Titular';
+      case 'CONYUGE':
+        return 'Cónyuge';
+      case 'HIJO':
+        return 'Hijo/a';
+      default:
+        return null;
+    }
   };
 
   // Helper para calcular la cuota estimada de un socio
@@ -104,6 +124,7 @@ export const SocioList: React.FC = () => {
     const familiaresVinculados = getFamiliaresDelSocio(socio);
     const hijosCount = familiaresVinculados.filter(
       (f: any) =>
+        f.rolGrupoFamiliar === 'HIJO' ||
         f.categoria === 'CADETE' ||
         f.parentesco === 'HIJO' ||
         f.parentesco === 'HIJA'
@@ -124,6 +145,7 @@ export const SocioList: React.FC = () => {
       descuentoFamiliar,
       totalMensual: subtotal,
       actividadesSocio,
+      familiaresVinculados,
       familiaresCount: familiaresVinculados.length,
     };
   };
@@ -525,12 +547,39 @@ export const SocioList: React.FC = () => {
                       </div>
                     )}
 
-                    {cuotaInfo.familiaresCount > 0 && (
-                      <div className="flex items-center space-x-1.5 text-slate-700">
-                        <Users2 className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
-                        <span>{cuotaInfo.familiaresCount} familiar(es) vinculados</span>
-                      </div>
-                    )}
+                    {(() => {
+                      const grupoId = getGrupoFamiliarId(socio);
+                      const rolLabel = formatRolFamiliar(socio.rolGrupoFamiliar);
+                      if (!grupoId && cuotaInfo.familiaresCount === 0) return null;
+                      return (
+                        <div className="p-2 rounded-lg bg-indigo-50/80 border border-indigo-200/80 text-indigo-900 space-y-0.5">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <div className="flex items-center space-x-1.5 font-semibold">
+                              <Users2 className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                              <span>
+                                {grupoId ? `Grupo Familiar #${grupoId}` : 'Grupo Familiar'}
+                              </span>
+                            </div>
+                            {rolLabel && (
+                              <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 text-[10px] font-bold uppercase">
+                                {rolLabel}
+                              </span>
+                            )}
+                          </div>
+                          {cuotaInfo.familiaresCount > 0 && (
+                            <div className="text-[11px] text-indigo-700 pl-5">
+                              {cuotaInfo.familiaresCount} familiar(es) vinculados:{' '}
+                              <span className="text-indigo-600">
+                                {cuotaInfo.familiaresVinculados
+                                  .map((f: any) => f.nombreCompleto || `${f.nombre || ''} ${f.apellido || ''}`.trim())
+                                  .filter(Boolean)
+                                  .join(', ')}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   {/* Alerta si está suspendido o moroso */}
@@ -608,6 +657,7 @@ export const SocioList: React.FC = () => {
                   <th className="py-3 px-4">N° Socio</th>
                   <th className="py-3 px-4">Nombre y DNI</th>
                   <th className="py-3 px-4">Categoría</th>
+                  <th className="py-3 px-4">Grupo Familiar</th>
                   <th className="py-3 px-4 text-emerald-800">Cuota Social</th>
                   <th className="py-3 px-4">Total Mensual</th>
                   <th className="py-3 px-4">Zona Cobro</th>
@@ -651,6 +701,29 @@ export const SocioList: React.FC = () => {
                         >
                           {socio.categoria}
                         </span>
+                      </td>
+                      <td className="py-3 px-4">
+                        {(() => {
+                          const grupoId = getGrupoFamiliarId(socio);
+                          const rolLabel = formatRolFamiliar(socio.rolGrupoFamiliar);
+                          if (!grupoId) {
+                            return <span className="text-slate-400">Individual</span>;
+                          }
+                          return (
+                            <div className="space-y-0.5">
+                              <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 font-bold text-[10px]">
+                                <Users2 className="w-3 h-3 shrink-0" />
+                                <span>Grupo #{grupoId}</span>
+                                {rolLabel && <span>• {rolLabel}</span>}
+                              </span>
+                              {cuotaInfo.familiaresCount > 0 && (
+                                <div className="text-[10px] text-slate-500">
+                                  {cuotaInfo.familiaresCount} familiar(es)
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </td>
                       <td className="py-3 px-4">
                         <div className="flex items-center space-x-1.5 font-mono font-bold text-xs text-emerald-700">

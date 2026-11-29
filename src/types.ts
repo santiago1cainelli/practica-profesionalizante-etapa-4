@@ -169,21 +169,24 @@ export interface users {
 
 // Aliases y tipos enriquecidos para compatibilidad con vistas y backend
 export type Socio = Omit<Partial<socios>, 'id' | 'cobradorId' | 'instructorId'> & {
-  id?: string | number;
-  numeroSocio?: number;
-  nombreCompleto?: string;
-  fechaIngreso?: string;
-  edad?: number;
-  antiguedadAnios?: number;
-  cuotasAdeudadas?: number;
-  esTitularFamilia?: boolean;
-  actividadesIds?: any[];
-  casilleroAsignadoId?: any;
-  fotoUrl?: string;
-  familiares?: any[];
-  estado?: SocioEstado;
-  categoria?: any;
-  [key: string]: any;
+  id: number;
+  nombre: string;
+  apellido: string;
+  dni: string;
+  fechaNacimiento: string;
+  fechaAlta: string;
+  direccion?: string;
+  localidad?: string;
+  telefono?: string;
+  email: string;
+  categoria: SocioCategoria;
+  zonaCobro: number; // 0: Club, 1: Zona 1, 2: Zona 2, 3: Zona 3
+  estado: SocioEstado;
+  mesesImpagosConsecutivos: number;
+  grupoFamiliarId?: number | null;
+  rolGrupoFamiliar?: RolGrupoFamiliar | null;
+  createdAt: string;
+  updatedAt: string;
 };
 
 export type Locker = Omit<Partial<casilleros>, 'id' | 'socioId'> & {

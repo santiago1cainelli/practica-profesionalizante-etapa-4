@@ -1,57 +1,92 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import {
   Users,
-  UserCheck,
   UserX,
   Plus,
   Search,
   MapPin,
-  Phone,
   Mail,
   Edit2,
   Trash2,
-  CheckCircle,
-  XCircle,
   AlertTriangle,
   Percent,
   Calendar,
   ShieldAlert,
   ArrowLeft,
   X,
+  Loader2,
+  RefreshCw,
 } from 'lucide-react';
 import { useClub } from '../context/AppProvider';
 import { cobradores } from '../types';
+import api from '../api/axios';
 
 export type CobradorData = cobradores & {
   nombreCompleto?: string;
-  dni?: string;
-  telefono?: string;
+  correo?: string;
   email?: string;
-  direccion?: string;
-  zonaAsignada?: number;
-  porcentajeComision?: number;
+  zona?: number | string;
+  zonaAsignada?: number | string;
+  comisionPorcentaje?: number;
   activo?: boolean;
-  observaciones?: string;
-  fechaAlta?: string;
+  deletedAt?: string | null;
+  createdAt?: string;
+};
+
+// Helper centralizado para extraer el número de zona de forma segura
+const getZonaNumero = (c?: CobradorData | null): number => {
+  if (!c) return 0;
+  const raw = c.zona ?? c.zonaAsignada ?? 0;
+  const parsed = Number(raw);
+  return Number.isNaN(parsed) ? 0 : parsed;
 };
 
 export const CobradoresAdmin: React.FC = () => {
-  // ✅ Extraemos los nombres exactos definidos en AppProvider
   const {
     currentUser,
     setActiveTab,
-    cobradores,
-    agregarCobrador,
-    actualizarCobrador,
-    eliminarCobrador,
+    cobradores: contextCobradores,
+    refrescarDatos,
+    showToast,
   } = useClub();
+
+  const [cobradoresList, setCobradoresList] = useState<CobradorData[]>([]);
+  const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [isSaving, setIsSaving] = useState<boolean>(false);
+
+  // Carga directa desde la API REST
+  const fetchCobradores = useCallback(async () => {
+    setIsLoading(true);
+    try {
+      const res = await api.get('/cobradores');
+      const data = res.data?.data || res.data;
+      if (Array.isArray(data)) {
+        // Filtrar posibles registros con borrado lógico si el backend los envía
+        const activos = data.filter((item: CobradorData) => item.activo !== false && !item.deletedAt);
+        setCobradoresList(activos);
+      }
+    } catch (err: any) {
+      console.error('Error al cargar cobradores desde la API:', err);
+      if (Array.isArray(contextCobradores)) {
+        const activosCtx = contextCobradores.filter(
+          (item: any) => item.activo !== false && !item.deletedAt
+        );
+        setCobradoresList(activosCtx);
+      }
+    } finally {
+      setIsLoading(false);
+    }
+  }, [contextCobradores]);
+
+  useEffect(() => {
+    fetchCobradores();
+  }, [fetchCobradores]);
 
   // Filtros y búsqueda
   const [searchTerm, setSearchTerm] = useState('');
   const [filtroZona, setFiltroZona] = useState<string>('TODAS');
-  const [filtroEstado, setFiltroEstado] = useState<'TODOS' | 'ACTIVOS' | 'INACTIVOS'>('TODOS');
 
-  // Estado del modal de creación/edición
+  // Estado del modal de alta / modificación
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingCobrador, setEditingCobrador] = useState<CobradorData | null>(null);
 
@@ -60,56 +95,263 @@ export const CobradoresAdmin: React.FC = () => {
 
   // Formulario
   const [formData, setFormData] = useState<{
-    nombreCompleto: string;
-    dni: string;
-    telefono: string;
-    email: string;
-    direccion: string;
-    zonaAsignada: number;
-    porcentajeComision: number;
-    activo: boolean;
-    observaciones: string;
+    nombre: string;
+    apellido: string;
+    correo: string;
+    zona: number;
+    comisionPorcentaje: number;
   }>({
-    nombreCompleto: '',
-    dni: '',
-    telefono: '',
-    email: '',
-    direccion: '',
-    zonaAsignada: 1,
-    porcentajeComision: 10,
-    activo: true,
-    observaciones: '',
+    nombre: '',
+    apellido: '',
+    correo: '',
+    zona: 1,
+    comisionPorcentaje: 10,
   });
 
   const [formErrors, setFormErrors] = useState<{ [key: string]: string }>({});
 
-  // ✅ useMemo colocado ANTES del return condicional para respetar las Reglas de Hooks de React
-  const filteredCobradores = useMemo(() => {
-    return cobradores.filter((c) => {
-      const nombreNorm = c.nombreCompleto || `${(c as any).nombre || ''} ${(c as any).apellido || ''}`.trim();
-      const dniNorm = c.dni || '';
-      const emailNorm = c.email || '';
-      const telNorm = c.telefono || '';
-      const zonaNorm = String(c.zonaAsignada ?? (c as any).zona ?? 0);
-      const isActivo = c.activo ?? true;
+  const getZonaNombreLabel = (zonaNum: number) => {
+    switch (Number(zonaNum)) {
+      case 1:
+        return {
+          nombre: 'Zona 1',
+          titulo: 'Zona 1 - Centro & Barrio Norte',
+          descripcion: 'Circuito urbano central',
+        };
+      case 2:
+        return {
+          nombre: 'Zona 2',
+          titulo: 'Zona 2 - Sur & Estación',
+          descripcion: 'Circuito Barrio Sur y Estación',
+        };
+      case 3:
+        return {
+          nombre: 'Zona 3',
+          titulo: 'Zona 3 - Este & Costanera',
+          descripcion: 'Circuito Zona Este y Costanera',
+        };
+      default:
+        return {
+          nombre: `Zona ${zonaNum}`,
+          titulo: `Zona ${zonaNum}`,
+          descripcion: `Circuito asignado N° ${zonaNum}`,
+        };
+    }
+  };
 
+  const getZonaBadgeColor = (zona: number) => {
+    switch (Number(zona)) {
+      case 1:
+        return 'bg-blue-100 text-blue-800 border-blue-200';
+      case 2:
+        return 'bg-emerald-100 text-emerald-800 border-emerald-200';
+      case 3:
+        return 'bg-amber-100 text-amber-800 border-amber-200';
+      default:
+        return 'bg-slate-100 text-slate-800 border-slate-200';
+    }
+  };
+
+  // Zonas ocupadas actualmente (solo zonas domiciliarias válidas 1, 2 y 3)
+  const zonasOcupadas = useMemo(() => {
+    const map = new Map<number, CobradorData>();
+    cobradoresList.forEach((c) => {
+      const z = getZonaNumero(c);
+      if ([1, 2, 3].includes(z)) {
+        map.set(z, c);
+      }
+    });
+    return map;
+  }, [cobradoresList]);
+
+  // Filtrado de cobradores para la tabla
+  const filteredCobradores = useMemo(() => {
+    return cobradoresList.filter((c) => {
+      const nombreNorm = `${c.nombre || ''} ${c.apellido || ''}`.trim() || c.nombreCompleto || '';
+      const correoNorm = c.correo || c.email || '';
+      const zonaNorm = String(getZonaNumero(c));
+      const idNorm = String(c.id ?? '');
+
+      const term = searchTerm.toLowerCase().trim();
       const matchSearch =
-        nombreNorm.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        dniNorm.includes(searchTerm) ||
-        emailNorm.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        telNorm.includes(searchTerm);
+        !term ||
+        nombreNorm.toLowerCase().includes(term) ||
+        correoNorm.toLowerCase().includes(term) ||
+        zonaNorm.includes(term) ||
+        idNorm.includes(term);
 
       const matchZona = filtroZona === 'TODAS' || zonaNorm === filtroZona;
-      const matchEstado =
-        filtroEstado === 'TODOS' ||
-        (filtroEstado === 'ACTIVOS' && isActivo) ||
-        (filtroEstado === 'INACTIVOS' && !isActivo);
 
-      return matchSearch && matchZona && matchEstado;
+      return matchSearch && matchZona;
     });
-  }, [cobradores, searchTerm, filtroZona, filtroEstado]);
+  }, [cobradoresList, searchTerm, filtroZona]);
 
-  // Control de Acceso Estricto RBAC: Solo ADMINISTRADOR
+  // KPIs
+  const totalCobradores = cobradoresList.length;
+  const zonasCubiertas = zonasOcupadas.size;
+
+  // Apertura de modal en modo Alta
+  const handleOpenCreateModal = () => {
+    setEditingCobrador(null);
+
+    // Buscar la primera zona libre (priorizando Zona 1, luego 2, luego 3)
+    const zonasDisponibles = [1, 2, 3].filter((z) => !zonasOcupadas.has(z));
+    const zonaInicial = zonasDisponibles.length > 0 ? zonasDisponibles[0] : 1;
+
+    setFormData({
+      nombre: '',
+      apellido: '',
+      correo: '',
+      zona: zonaInicial,
+      comisionPorcentaje: 10,
+    });
+    setFormErrors({});
+    setIsModalOpen(true);
+  };
+
+  // Apertura de modal en modo Edición
+  const handleOpenEditModal = (cobrador: CobradorData) => {
+    setEditingCobrador(cobrador);
+    const comisionNum = Number(cobrador.comisionPorcentaje ?? (cobrador as any).porcentajeComision ?? 10);
+    const zonaActual = getZonaNumero(cobrador);
+
+    setFormData({
+      nombre: cobrador.nombre || '',
+      apellido: cobrador.apellido || '',
+      correo: cobrador.correo || cobrador.email || '',
+      zona: [1, 2, 3].includes(zonaActual) ? zonaActual : 1,
+      comisionPorcentaje: comisionNum > 1 ? comisionNum : Math.round(comisionNum * 100),
+    });
+    setFormErrors({});
+    setIsModalOpen(true);
+  };
+
+  // Validación de formulario
+  const validateForm = () => {
+    const errors: { [key: string]: string } = {};
+
+    if (!formData.nombre.trim()) {
+      errors.nombre = 'El nombre es obligatorio';
+    }
+    if (!formData.apellido.trim()) {
+      errors.apellido = 'El apellido es obligatorio';
+    }
+    if (!formData.correo.trim()) {
+      errors.correo = 'El correo electrónico es obligatorio';
+    } else if (!/\S+@\S+\.\S+/.test(formData.correo)) {
+      errors.correo = 'Formato de correo electrónico inválido';
+    }
+
+    const zNum = Number(formData.zona);
+    if (![1, 2, 3].includes(zNum)) {
+      errors.zona = 'La zona debe ser Zona 1, Zona 2 o Zona 3.';
+    } else {
+      const cobradorExistenteEnZona = zonasOcupadas.get(zNum);
+      if (
+        cobradorExistenteEnZona &&
+        (!editingCobrador || Number(cobradorExistenteEnZona.id) !== Number(editingCobrador.id))
+      ) {
+        errors.zona = `La Zona ${zNum} ya está asignada a ${cobradorExistenteEnZona.apellido || ''}, ${cobradorExistenteEnZona.nombre || ''}.`;
+      }
+    }
+
+    if (
+      formData.comisionPorcentaje === undefined ||
+      formData.comisionPorcentaje === null ||
+      Number.isNaN(formData.comisionPorcentaje)
+    ) {
+      errors.comisionPorcentaje = 'La comisión es obligatoria';
+    } else if (formData.comisionPorcentaje < 0 || formData.comisionPorcentaje > 100) {
+      errors.comisionPorcentaje = 'La comisión debe estar entre 0% y 100%';
+    }
+
+    setFormErrors(errors);
+    return Object.keys(errors).length === 0;
+  };
+
+  // Envío del formulario
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!validateForm()) return;
+
+    setIsSaving(true);
+    const payload = {
+      nombre: formData.nombre.trim(),
+      apellido: formData.apellido.trim(),
+      correo: formData.correo.trim().toLowerCase(),
+      zona: Number(formData.zona),
+      comisionPorcentaje: Number(formData.comisionPorcentaje),
+    };
+
+    try {
+      if (editingCobrador) {
+        await api.patch(`/cobradores/${editingCobrador.id}`, payload);
+        showToast(
+          'success',
+          'Cobrador actualizado',
+          `Los datos del cobrador ${payload.apellido}, ${payload.nombre} fueron actualizados en la base de datos.`
+        );
+      } else {
+        await api.post('/cobradores', payload);
+        showToast(
+          'success',
+          'Cobrador registrado',
+          `El cobrador ${payload.apellido}, ${payload.nombre} fue dado de alta en la base de datos (Zona ${payload.zona}).`
+        );
+      }
+
+      await fetchCobradores();
+      if (refrescarDatos) {
+        await refrescarDatos();
+      }
+      setIsModalOpen(false);
+    } catch (error: any) {
+      const msg = error.response?.data?.message || 'Error al persistir el cobrador en el servidor.';
+      showToast('error', 'Error en la operación', Array.isArray(msg) ? msg.join(', ') : msg);
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  // Eliminación de cobrador
+  const confirmDelete = async () => {
+    if (!cobradorToDelete) return;
+    setIsSaving(true);
+    try {
+      await api.delete(`/cobradores/${cobradorToDelete.id}`);
+      showToast(
+        'info',
+        'Cobrador eliminado',
+        `El cobrador ${cobradorToDelete.apellido || cobradorToDelete.nombre} fue eliminado de la base de datos.`
+      );
+      await fetchCobradores();
+      if (refrescarDatos) {
+        await refrescarDatos();
+      }
+      setCobradorToDelete(null);
+    } catch (error: any) {
+      const msg = error.response?.data?.message || 'No se pudo eliminar el cobrador de la base de datos.';
+      showToast('error', 'Error al eliminar', Array.isArray(msg) ? msg.join(', ') : msg);
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const formatearFecha = (fechaRaw?: string | Date) => {
+    if (!fechaRaw) return 'Reciente';
+    try {
+      const f = new Date(fechaRaw);
+      if (Number.isNaN(f.getTime())) return String(fechaRaw);
+      return f.toLocaleDateString('es-AR', {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+      });
+    } catch {
+      return 'Reciente';
+    }
+  };
+
   if (currentUser?.role !== 'ADMIN') {
     return (
       <div className="bg-white rounded-xl shadow-md border border-red-200 p-8 text-center max-w-2xl mx-auto my-12 animate-in fade-in">
@@ -119,7 +361,8 @@ export const CobradoresAdmin: React.FC = () => {
         <h2 className="text-2xl font-black text-slate-800 mb-2">Acceso Restringido a Administradores</h2>
         <p className="text-sm text-slate-600 mb-6 leading-relaxed">
           La gestión de Cobradores y asignación de zonas domiciliarias requiere credenciales de nivel <strong>ADMINISTRADOR</strong>.
-          Tu usuario actual ({currentUser?.nombreCompleto}) tiene rol de <span className="font-semibold text-slate-800">[{currentUser?.role}]</span>.
+          Tu usuario actual ({currentUser?.nombreCompleto || currentUser?.email}) tiene rol de{' '}
+          <span className="font-semibold text-slate-800">[{currentUser?.role}]</span>.
         </p>
         <div className="flex justify-center gap-3">
           <button
@@ -142,162 +385,9 @@ export const CobradoresAdmin: React.FC = () => {
     );
   }
 
-  // Helper para etiquetas de zonas en BD
-  const getZonaNombreLabel = (zonaNum: number) => {
-    switch (Number(zonaNum)) {
-      case 0:
-        return { nombre: 'Zona 0 - Sede Central', descripcion: 'Ventanilla de Tesorería' };
-      case 1:
-        return { nombre: 'Zona 1 - Centro & Norte', descripcion: 'Radio urbano central' };
-      case 2:
-        return { nombre: 'Zona 2 - Sur & Estación', descripcion: 'Barrio Sur y Estación' };
-      case 3:
-        return { nombre: 'Zona 3 - Este & Costanera', descripcion: 'Zona Este y Avenida Costanera' };
-      default:
-        return { nombre: `Zona ${zonaNum}`, descripcion: `Circuito asignado N° ${zonaNum}` };
-    }
-  };
-
-  // KPIs
-  const totalCobradores = cobradores.length;
-  const activosCount = cobradores.filter((c) => c.activo ?? true).length;
-  const zonasCubiertas = new Set(
-    cobradores.filter((c) => c.activo ?? true).map((c) => Number(c.zonaAsignada ?? (c as any).zona ?? 0))
-  ).size;
-
-  const handleOpenCreateModal = () => {
-    setEditingCobrador(null);
-    setFormData({
-      nombreCompleto: '',
-      dni: '',
-      telefono: '',
-      email: '',
-      direccion: '',
-      zonaAsignada: 1,
-      porcentajeComision: 10,
-      activo: true,
-      observaciones: '',
-    });
-    setFormErrors({});
-    setIsModalOpen(true);
-  };
-
-  const handleOpenEditModal = (cobrador: CobradorData) => {
-    setEditingCobrador(cobrador);
-    const nombreNorm = cobrador.nombreCompleto || `${(cobrador as any).nombre || ''} ${(cobrador as any).apellido || ''}`.trim();
-    const comisionNorm = Number(cobrador.porcentajeComision ?? (cobrador as any).comision ?? 0.1);
-
-    setFormData({
-      nombreCompleto: nombreNorm,
-      dni: cobrador.dni || '',
-      telefono: cobrador.telefono || '',
-      email: cobrador.email || '',
-      direccion: cobrador.direccion || '',
-      zonaAsignada: Number(cobrador.zonaAsignada ?? (cobrador as any).zona ?? 1),
-      porcentajeComision: comisionNorm > 1 ? comisionNorm : Math.round(comisionNorm * 100),
-      activo: cobrador.activo ?? true,
-      observaciones: cobrador.observaciones || '',
-    });
-    setFormErrors({});
-    setIsModalOpen(true);
-  };
-
-  const validateForm = () => {
-    const errors: { [key: string]: string } = {};
-    if (!formData.nombreCompleto.trim()) errors.nombreCompleto = 'El nombre completo es obligatorio';
-    if (!formData.dni.trim()) {
-      errors.dni = 'El DNI es obligatorio';
-    } else if (!/^\d{7,9}$/.test(formData.dni.replace(/\D/g, ''))) {
-      errors.dni = 'DNI inválido (debe contener entre 7 y 9 dígitos)';
-    }
-    if (!formData.telefono.trim()) errors.telefono = 'El teléfono de contacto es obligatorio';
-    if (!formData.email.trim()) {
-      errors.email = 'El email es obligatorio';
-    } else if (!/\S+@\S+\.\S+/.test(formData.email)) {
-      errors.email = 'Formato de correo electrónico inválido';
-    }
-    if (formData.porcentajeComision < 0 || formData.porcentajeComision > 100) {
-      errors.porcentajeComision = 'La comisión debe ser entre 0% y 100%';
-    }
-
-    setFormErrors(errors);
-    return Object.keys(errors).length === 0;
-  };
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!validateForm()) return;
-
-    const partesNombre = formData.nombreCompleto.trim().split(' ');
-    const nombre = partesNombre[0];
-    const apellido = partesNombre.slice(1).join(' ') || partesNombre[0];
-
-    const payload = {
-      nombre,
-      apellido,
-      nombreCompleto: formData.nombreCompleto.trim(),
-      dni: formData.dni.replace(/\D/g, ''),
-      telefono: formData.telefono.trim(),
-      email: formData.email.trim(),
-      correo: formData.email.trim(),
-      direccion: formData.direccion.trim() || undefined,
-      zonaAsignada: Number(formData.zonaAsignada),
-      zona: Number(formData.zonaAsignada),
-      porcentajeComision: Number(formData.porcentajeComision) / 100,
-      comisionPorcentaje: Number(formData.porcentajeComision),
-      comision: Number(formData.porcentajeComision) / 100,
-      activo: formData.activo,
-      observaciones: formData.observaciones.trim() || undefined,
-    };
-
-    // ✅ Llamada correcta pasando el objeto completo con su id
-    if (editingCobrador) {
-      await actualizarCobrador({
-        ...editingCobrador,
-        ...payload,
-      } as any);
-    } else {
-      await agregarCobrador(payload);
-    }
-
-    setIsModalOpen(false);
-  };
-
-  // ✅ Reemplazo de toggleCobradorEstado usando actualizarCobrador
-  const handleToggleEstado = async (cobrador: CobradorData) => {
-    const estadoActual = cobrador.activo ?? true;
-    await actualizarCobrador({
-      ...cobrador,
-      activo: !estadoActual,
-    } as any);
-  };
-
-  const confirmDelete = async () => {
-    if (cobradorToDelete) {
-      // ✅ Reemplazo de deleteCobrador por eliminarCobrador
-      await eliminarCobrador(cobradorToDelete.id);
-      setCobradorToDelete(null);
-    }
-  };
-
-  const getZonaBadgeColor = (zona: number) => {
-    switch (Number(zona)) {
-      case 0:
-        return 'bg-purple-100 text-purple-800 border-purple-200';
-      case 1:
-        return 'bg-blue-100 text-blue-800 border-blue-200';
-      case 2:
-        return 'bg-emerald-100 text-emerald-800 border-emerald-200';
-      case 3:
-        return 'bg-amber-100 text-amber-800 border-amber-200';
-      default:
-        return 'bg-slate-100 text-slate-800 border-slate-200';
-    }
-  };
-
   return (
     <div className="space-y-6">
-      {/* Encabezado y Botón Nuevo */}
+      {/* Encabezado y Acciones */}
       <div className="bg-white rounded-xl shadow-xs border border-slate-200 p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <div className="flex items-center space-x-3">
@@ -314,28 +404,41 @@ export const CobradoresAdmin: React.FC = () => {
                 </span>
               </div>
               <p className="text-xs text-slate-500 mt-0.5">
-                Alta, baja, modificación y control de zonas domiciliarias persistidas en MySQL
+                Alta, baja, modificación y asignación de zonas domiciliarias persistidas en la tabla{' '}
+                <strong>cobradores</strong> de MySQL
               </p>
             </div>
           </div>
         </div>
 
-        <button
-          onClick={handleOpenCreateModal}
-          className="flex items-center justify-center space-x-2 px-4 py-2.5 bg-[#C53030] hover:bg-[#9B2C2C] text-white text-xs font-bold rounded-lg shadow-sm transition-all transform active:scale-95 cursor-pointer"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Registrar Nuevo Cobrador</span>
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={fetchCobradores}
+            disabled={isLoading}
+            className="flex items-center space-x-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-lg transition-colors disabled:opacity-60 cursor-pointer"
+            title="Recargar cobradores desde la API"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin text-[#1A365D]' : ''}`} />
+            <span>{isLoading ? 'Cargando...' : 'Recargar API'}</span>
+          </button>
+
+          <button
+            onClick={handleOpenCreateModal}
+            className="flex items-center justify-center space-x-2 px-4 py-2 bg-[#C53030] hover:bg-[#9B2C2C] text-white text-xs font-bold rounded-lg shadow-sm transition-all transform active:scale-95 cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Registrar Nuevo Cobrador</span>
+          </button>
+        </div>
       </div>
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="bg-white rounded-xl p-4 border border-slate-200 shadow-xs flex items-center justify-between">
           <div>
-            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Total Nómina</p>
+            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Cobradores en BD</p>
             <p className="text-2xl font-black text-slate-800 mt-1">{totalCobradores}</p>
-            <p className="text-[11px] text-slate-500 mt-0.5">Cobradores en BD</p>
+            <p className="text-[11px] text-slate-500 mt-0.5">Nómina registrada en tabla MySQL</p>
           </div>
           <div className="w-12 h-12 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
             <Users className="w-6 h-6" />
@@ -344,20 +447,9 @@ export const CobradoresAdmin: React.FC = () => {
 
         <div className="bg-white rounded-xl p-4 border border-slate-200 shadow-xs flex items-center justify-between">
           <div>
-            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Cobradores Activos</p>
-            <p className="text-2xl font-black text-emerald-600 mt-1">{activosCount}</p>
-            <p className="text-[11px] text-slate-500 mt-0.5">En circuito de recaudación</p>
-          </div>
-          <div className="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
-            <UserCheck className="w-6 h-6" />
-          </div>
-        </div>
-
-        <div className="bg-white rounded-xl p-4 border border-slate-200 shadow-xs flex items-center justify-between">
-          <div>
             <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Zonas Asignadas</p>
-            <p className="text-2xl font-black text-purple-700 mt-1">{zonasCubiertas} / 4</p>
-            <p className="text-[11px] text-slate-500 mt-0.5">Sede Central + Zonas 1, 2, 3</p>
+            <p className="text-2xl font-black text-purple-700 mt-1">{zonasCubiertas} / 3</p>
+            <p className="text-[11px] text-slate-500 mt-0.5">Zonas domiciliarias 1, 2 y 3</p>
           </div>
           <div className="w-12 h-12 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center">
             <MapPin className="w-6 h-6" />
@@ -382,7 +474,7 @@ export const CobradoresAdmin: React.FC = () => {
           <Search className="w-4 h-4 absolute left-3 top-1/2 transform -translate-y-1/2 text-slate-400" />
           <input
             type="text"
-            placeholder="Buscar por nombre, DNI, teléfono o email..."
+            placeholder="Buscar por nombre, apellido, correo o ID..."
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             className="w-full pl-9 pr-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1A365D] focus:border-transparent"
@@ -390,7 +482,6 @@ export const CobradoresAdmin: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
-          {/* Filtro Zona */}
           <div className="flex items-center space-x-1.5 text-xs">
             <span className="text-slate-500 font-medium">Zona:</span>
             <select
@@ -399,33 +490,17 @@ export const CobradoresAdmin: React.FC = () => {
               className="px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#1A365D]"
             >
               <option value="TODAS">Todas las Zonas</option>
-              <option value="0">Zona 0 (Sede Central)</option>
-              <option value="1">Zona 1 (Centro & Norte)</option>
+              <option value="1">Zona 1 (Centro & Barrio Norte)</option>
               <option value="2">Zona 2 (Sur & Estación)</option>
               <option value="3">Zona 3 (Este & Costanera)</option>
             </select>
           </div>
 
-          {/* Filtro Estado */}
-          <div className="flex items-center space-x-1.5 text-xs">
-            <span className="text-slate-500 font-medium">Estado:</span>
-            <select
-              value={filtroEstado}
-              onChange={(e) => setFiltroEstado(e.target.value as any)}
-              className="px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#1A365D]"
-            >
-              <option value="TODOS">Todos</option>
-              <option value="ACTIVOS">Solo Activos</option>
-              <option value="INACTIVOS">Solo Inactivos</option>
-            </select>
-          </div>
-
-          {(searchTerm || filtroZona !== 'TODAS' || filtroEstado !== 'TODOS') && (
+          {(searchTerm || filtroZona !== 'TODAS') && (
             <button
               onClick={() => {
                 setSearchTerm('');
                 setFiltroZona('TODAS');
-                setFiltroEstado('TODOS');
               }}
               className="px-2 py-1.5 text-[11px] text-slate-500 hover:text-slate-800 underline cursor-pointer"
             >
@@ -437,164 +512,145 @@ export const CobradoresAdmin: React.FC = () => {
 
       {/* Tabla de Cobradores */}
       <div className="bg-white rounded-xl shadow-xs border border-slate-200 overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="bg-slate-50 text-[11px] font-bold text-slate-600 uppercase tracking-wider border-b border-slate-200">
-                <th className="py-3.5 px-4">Cobrador</th>
-                <th className="py-3.5 px-4">Zona Asignada</th>
-                <th className="py-3.5 px-4">Contacto Directo</th>
-                <th className="py-3.5 px-4 text-center">% Comisión</th>
-                <th className="py-3.5 px-4">Fecha de Alta</th>
-                <th className="py-3.5 px-4 text-center">Estado</th>
-                <th className="py-3.5 px-4 text-right">Acciones</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 text-xs text-slate-700">
-              {filteredCobradores.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="py-8 text-center text-slate-400">
-                    <UserX className="w-8 h-8 mx-auto mb-2 text-slate-300" />
-                    <p className="font-semibold">No se encontraron cobradores en la BD con los filtros seleccionados.</p>
-                  </td>
+        {isLoading && cobradoresList.length === 0 ? (
+          <div className="py-16 text-center text-slate-500 flex flex-col items-center justify-center space-y-2">
+            <Loader2 className="w-8 h-8 animate-spin text-[#1A365D]" />
+            <p className="text-xs font-semibold">Cargando cobradores desde la base de datos...</p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-slate-50 text-[11px] font-bold text-slate-600 uppercase tracking-wider border-b border-slate-200">
+                  <th className="py-3.5 px-4 text-center w-16">ID</th>
+                  <th className="py-3.5 px-4">Cobrador (Nombre y Apellido)</th>
+                  <th className="py-3.5 px-4">Zona Asignada</th>
+                  <th className="py-3.5 px-4">Correo Electrónico</th>
+                  <th className="py-3.5 px-4 text-center">% Comisión</th>
+                  <th className="py-3.5 px-4">Fecha de Alta</th>
+                  <th className="py-3.5 px-4 text-right">Acciones</th>
                 </tr>
-              ) : (
-                filteredCobradores.map((cobrador) => {
-                  const nombreNorm = cobrador.nombreCompleto || `${(cobrador as any).nombre || ''} ${(cobrador as any).apellido || ''}`.trim();
-                  const zonaNum = Number(cobrador.zonaAsignada ?? (cobrador as any).zona ?? 0);
-                  const zonaInfo = getZonaNombreLabel(zonaNum);
-                  const isActivo = cobrador.activo ?? true;
-                  const comisionRaw = Number(cobrador.porcentajeComision ?? (cobrador as any).comision ?? 0.1);
-                  const porcentajeVal = comisionRaw > 1 ? comisionRaw : Math.round(comisionRaw * 100);
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-xs text-slate-700">
+                {filteredCobradores.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="py-12 text-center text-slate-400">
+                      <UserX className="w-8 h-8 mx-auto mb-2 text-slate-300" />
+                      <p className="font-semibold">No se encontraron cobradores en la base de datos.</p>
+                      {(searchTerm || filtroZona !== 'TODAS') && (
+                        <p className="text-[11px] text-slate-400 mt-1">Prueba quitando los filtros de búsqueda.</p>
+                      )}
+                    </td>
+                  </tr>
+                ) : (
+                  filteredCobradores.map((cobrador) => {
+                    const nombreCompletoNorm =
+                      `${cobrador.nombre || ''} ${cobrador.apellido || ''}`.trim() ||
+                      cobrador.nombreCompleto ||
+                      `Cobrador #${cobrador.id}`;
+                    const zonaNum = getZonaNumero(cobrador);
+                    const zonaInfo = getZonaNombreLabel(zonaNum);
+                    const correoNorm = cobrador.correo || cobrador.email || 'Sin correo registrado';
+                    const comisionNum = Number(
+                      cobrador.comisionPorcentaje ?? (cobrador as any).porcentajeComision ?? 10
+                    );
+                    const porcentajeVal = comisionNum > 1 ? comisionNum : Math.round(comisionNum * 100);
 
-                  return (
-                    <tr key={cobrador.id} className="hover:bg-slate-50/70 transition-colors">
-                      <td className="py-3 px-4">
-                        <div className="flex items-center space-x-3">
-                          <div className="w-8 h-8 rounded-full bg-[#1A365D] text-white flex items-center justify-center font-bold text-xs shrink-0">
-                            {nombreNorm.charAt(0).toUpperCase()}
-                          </div>
-                          <div>
-                            <p className="font-bold text-slate-900">{nombreNorm}</p>
-                            <p className="text-[11px] text-slate-500 font-mono">DNI: {cobrador.dni || 'N/A'}</p>
-                            {cobrador.direccion && (
-                              <p className="text-[10px] text-slate-400 flex items-center space-x-1 mt-0.5">
-                                <MapPin className="w-3 h-3 shrink-0" />
-                                <span className="truncate max-w-[200px]">{cobrador.direccion}</span>
-                              </p>
-                            )}
-                          </div>
-                        </div>
-                      </td>
-
-                      <td className="py-3 px-4">
-                        <div className="space-y-1">
-                          <span
-                            className={`inline-block px-2 py-0.5 rounded text-[11px] font-bold border ${getZonaBadgeColor(
-                              zonaNum
-                            )}`}
-                          >
-                            {zonaInfo.nombre}
+                    return (
+                      <tr key={cobrador.id} className="hover:bg-slate-50/70 transition-colors">
+                        <td className="py-3 px-4 text-center">
+                          <span className="font-mono text-xs font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded">
+                            #{cobrador.id}
                           </span>
-                          <p className="text-[10px] text-slate-500 line-clamp-1">{zonaInfo.descripcion}</p>
-                        </div>
-                      </td>
+                        </td>
 
-                      <td className="py-3 px-4">
-                        <div className="space-y-1">
-                          <div className="flex items-center space-x-1.5 text-[11px]">
-                            <Phone className="w-3 h-3 text-slate-400" />
-                            <span>{cobrador.telefono || 'Sin registrar'}</span>
+                        <td className="py-3 px-4">
+                          <div className="flex items-center space-x-3">
+                            <div className="w-8 h-8 rounded-full bg-[#1A365D] text-white flex items-center justify-center font-bold text-xs shrink-0">
+                              {cobrador.apellido
+                                ? cobrador.apellido.charAt(0).toUpperCase()
+                                : cobrador.nombre?.charAt(0).toUpperCase() || 'C'}
+                            </div>
+                            <div>
+                              <p className="font-bold text-slate-900">{nombreCompletoNorm}</p>
+                              <p className="text-[11px] text-slate-500">
+                                Nombre: <strong>{cobrador.nombre || '-'}</strong> • Apellido:{' '}
+                                <strong>{cobrador.apellido || '-'}</strong>
+                              </p>
+                            </div>
                           </div>
-                          <div className="flex items-center space-x-1.5 text-[11px] text-slate-500">
-                            <Mail className="w-3 h-3 text-slate-400" />
-                            <span className="truncate max-w-[180px]">{cobrador.email || 'Sin registrar'}</span>
+                        </td>
+
+                        <td className="py-3 px-4">
+                          <div className="space-y-0.5">
+                            <span
+                              className={`inline-block px-2.5 py-0.5 rounded text-[11px] font-bold border ${getZonaBadgeColor(
+                                zonaNum
+                              )}`}
+                            >
+                              {zonaInfo.titulo}
+                            </span>
+                            <p className="text-[10px] text-slate-500">{zonaInfo.descripcion}</p>
                           </div>
-                        </div>
-                      </td>
+                        </td>
 
-                      <td className="py-3 px-4 text-center">
-                        <span className="font-mono font-bold text-slate-800 text-xs px-2 py-1 bg-slate-100 rounded">
-                          {porcentajeVal}%
-                        </span>
-                        {zonaNum === 0 && (
-                          <span className="block text-[10px] text-slate-400 mt-0.5">Ventanilla fija</span>
-                        )}
-                      </td>
+                        <td className="py-3 px-4">
+                          <div className="flex items-center space-x-1.5 text-xs text-slate-700">
+                            <Mail className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                            <span className="font-mono">{correoNorm}</span>
+                          </div>
+                        </td>
 
-                      <td className="py-3 px-4 text-slate-500 text-[11px]">
-                        <div className="flex items-center space-x-1">
-                          <Calendar className="w-3 h-3 text-slate-400" />
-                          <span>{cobrador.fechaAlta || (cobrador as any).fechaIngreso || 'Reciente'}</span>
-                        </div>
-                        {cobrador.observaciones && (
-                          <p className="text-[10px] text-slate-400 truncate max-w-[160px] mt-0.5" title={cobrador.observaciones}>
-                            {cobrador.observaciones}
-                          </p>
-                        )}
-                      </td>
+                        <td className="py-3 px-4 text-center">
+                          <span className="font-mono font-bold text-slate-800 text-xs px-2.5 py-1 bg-slate-100 border border-slate-200 rounded">
+                            {porcentajeVal}%
+                          </span>
+                        </td>
 
-                      <td className="py-3 px-4 text-center">
-                        <button
-                          onClick={() => handleToggleEstado(cobrador)}
-                          className={`inline-flex items-center space-x-1 px-2.5 py-1 rounded-full text-[10px] font-bold transition-colors cursor-pointer ${
-                            isActivo
-                              ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
-                              : 'bg-red-100 text-red-800 hover:bg-red-200'
-                          }`}
-                          title="Click para alternar estado activo/inactivo"
-                        >
-                          {isActivo ? (
-                            <>
-                              <CheckCircle className="w-3 h-3" />
-                              <span>Activo</span>
-                            </>
-                          ) : (
-                            <>
-                              <XCircle className="w-3 h-3" />
-                              <span>Inactivo</span>
-                            </>
-                          )}
-                        </button>
-                      </td>
+                        <td className="py-3 px-4 text-slate-500 text-[11px]">
+                          <div className="flex items-center space-x-1">
+                            <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                            <span>{formatearFecha(cobrador.createdAt || (cobrador as any).fechaAlta)}</span>
+                          </div>
+                        </td>
 
-                      <td className="py-3 px-4 text-right">
-                        <div className="flex items-center justify-end space-x-1">
-                          <button
-                            onClick={() => handleOpenEditModal(cobrador)}
-                            className="p-1.5 text-blue-600 hover:bg-blue-50 rounded transition-colors cursor-pointer"
-                            title="Editar datos del cobrador"
-                          >
-                            <Edit2 className="w-4 h-4" />
-                          </button>
-                          <button
-                            onClick={() => setCobradorToDelete(cobrador)}
-                            className="p-1.5 text-red-600 hover:bg-red-50 rounded transition-colors cursor-pointer"
-                            title="Eliminar cobrador de la nómina BD"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
+                        <td className="py-3 px-4 text-right">
+                          <div className="flex items-center justify-end space-x-1">
+                            <button
+                              onClick={() => handleOpenEditModal(cobrador)}
+                              className="p-1.5 text-blue-600 hover:bg-blue-50 rounded transition-colors cursor-pointer"
+                              title="Editar datos del cobrador"
+                            >
+                              <Edit2 className="w-4 h-4" />
+                            </button>
+                            <button
+                              onClick={() => setCobradorToDelete(cobrador)}
+                              className="p-1.5 text-red-600 hover:bg-red-50 rounded transition-colors cursor-pointer"
+                              title="Eliminar cobrador de la base de datos"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
-      {/* Modal Alta / Edición de Cobrador */}
+      {/* Modal de Alta / Modificación de Cobrador */}
       {isModalOpen && (
         <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl shadow-2xl max-w-lg w-full border border-slate-200 animate-in fade-in zoom-in-95 duration-150">
-            {/* Modal Header */}
-            <div className="px-6 py-4 bg-[#1A365D] text-white rounded-t-xl flex items-center justify-between">
+          <div className="bg-white rounded-xl shadow-2xl max-w-md w-full border border-slate-200 animate-in fade-in zoom-in-95 duration-150 overflow-hidden">
+            <div className="px-6 py-4 bg-[#1A365D] text-white flex items-center justify-between">
               <div className="flex items-center space-x-2">
                 <Users className="w-5 h-5 text-white" />
                 <h3 className="font-black text-sm uppercase tracking-wider">
-                  {editingCobrador ? `Editar Cobrador #${editingCobrador.id}` : 'Registrar Nuevo Cobrador en BD'}
+                  {editingCobrador ? `Modificar Cobrador #${editingCobrador.id}` : 'Alta de Nuevo Cobrador'}
                 </h3>
               </div>
               <button
@@ -605,92 +661,66 @@ export const CobradoresAdmin: React.FC = () => {
               </button>
             </div>
 
-            {/* Modal Form */}
             <form onSubmit={handleSubmit} className="p-6 space-y-4 text-xs">
-              {/* Nombre Completo */}
+              <p className="text-[11px] text-slate-500 pb-1 border-b border-slate-100">
+                Los datos ingresados se guardan directamente en la tabla <strong>cobradores</strong> de MySQL.
+              </p>
+
+              {/* Nombre y Apellido */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Nombre <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="ej. Juan"
+                    value={formData.nombre}
+                    onChange={(e) => setFormData({ ...formData, nombre: e.target.value })}
+                    className={`w-full px-3 py-2 text-xs border rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1A365D] ${
+                      formErrors.nombre ? 'border-red-500 bg-red-50' : 'border-slate-300'
+                    }`}
+                  />
+                  {formErrors.nombre && <p className="text-[11px] text-red-600 mt-1">{formErrors.nombre}</p>}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Apellido <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="ej. Pérez"
+                    value={formData.apellido}
+                    onChange={(e) => setFormData({ ...formData, apellido: e.target.value })}
+                    className={`w-full px-3 py-2 text-xs border rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1A365D] ${
+                      formErrors.apellido ? 'border-red-500 bg-red-50' : 'border-slate-300'
+                    }`}
+                  />
+                  {formErrors.apellido && (
+                    <p className="text-[11px] text-red-600 mt-1">{formErrors.apellido}</p>
+                  )}
+                </div>
+              </div>
+
+              {/* Correo Electrónico */}
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Nombre y Apellido Completo <span className="text-red-500">*</span>
+                  Correo Electrónico Institucional <span className="text-red-500">*</span>
                 </label>
-                <input
-                  type="text"
-                  placeholder="ej. Roberto Gómez"
-                  value={formData.nombreCompleto}
-                  onChange={(e) => setFormData({ ...formData, nombreCompleto: e.target.value })}
-                  className={`w-full px-3 py-2 text-xs border rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1A365D] ${
-                    formErrors.nombreCompleto ? 'border-red-500 bg-red-50' : 'border-slate-300'
-                  }`}
-                />
-                {formErrors.nombreCompleto && (
-                  <p className="text-[11px] text-red-600 mt-1">{formErrors.nombreCompleto}</p>
-                )}
-              </div>
-
-              {/* DNI y Teléfono */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    DNI <span className="text-red-500">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="ej. 24318992"
-                    value={formData.dni}
-                    onChange={(e) => setFormData({ ...formData, dni: e.target.value })}
-                    className={`w-full px-3 py-2 text-xs border rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1A365D] ${
-                      formErrors.dni ? 'border-red-500 bg-red-50' : 'border-slate-300'
-                    }`}
-                  />
-                  {formErrors.dni && <p className="text-[11px] text-red-600 mt-1">{formErrors.dni}</p>}
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Teléfono Celular <span className="text-red-500">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="ej. 11-4455-8811"
-                    value={formData.telefono}
-                    onChange={(e) => setFormData({ ...formData, telefono: e.target.value })}
-                    className={`w-full px-3 py-2 text-xs border rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1A365D] ${
-                      formErrors.telefono ? 'border-red-500 bg-red-50' : 'border-slate-300'
-                    }`}
-                  />
-                  {formErrors.telefono && <p className="text-[11px] text-red-600 mt-1">{formErrors.telefono}</p>}
-                </div>
-              </div>
-
-              {/* Email y Dirección */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Correo Electrónico <span className="text-red-500">*</span>
-                  </label>
+                <div className="relative">
+                  <Mail className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                   <input
                     type="email"
-                    placeholder="cobranzas.zona1@clubelglobo.com.ar"
-                    value={formData.email}
-                    onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                    className={`w-full px-3 py-2 text-xs border rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1A365D] ${
-                      formErrors.email ? 'border-red-500 bg-red-50' : 'border-slate-300'
+                    placeholder="perez.cobrador@elglobo.com.ar"
+                    value={formData.correo}
+                    onChange={(e) => setFormData({ ...formData, correo: e.target.value })}
+                    className={`w-full pl-9 pr-3 py-2 text-xs border rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1A365D] ${
+                      formErrors.correo ? 'border-red-500 bg-red-50' : 'border-slate-300'
                     }`}
                   />
-                  {formErrors.email && <p className="text-[11px] text-red-600 mt-1">{formErrors.email}</p>}
                 </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Dirección Domiciliaria
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="Av. Libertador 1205"
-                    value={formData.direccion}
-                    onChange={(e) => setFormData({ ...formData, direccion: e.target.value })}
-                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1A365D]"
-                  />
-                </div>
+                {formErrors.correo && <p className="text-[11px] text-red-600 mt-1">{formErrors.correo}</p>}
               </div>
 
               {/* Zona Asignada y Porcentaje Comisión */}
@@ -700,20 +730,40 @@ export const CobradoresAdmin: React.FC = () => {
                     Zona Asignada <span className="text-red-500">*</span>
                   </label>
                   <select
-                    value={formData.zonaAsignada}
-                    onChange={(e) => setFormData({ ...formData, zonaAsignada: Number(e.target.value) })}
-                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1A365D] bg-white text-slate-800"
+                    value={Number(formData.zona)}
+                    onChange={(e) => {
+                      setFormData({ ...formData, zona: Number(e.target.value) });
+                      if (formErrors.zona) {
+                        setFormErrors({ ...formErrors, zona: '' });
+                      }
+                    }}
+                    className={`w-full px-3 py-2 text-xs border rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1A365D] bg-white text-slate-800 ${
+                      formErrors.zona ? 'border-red-500 bg-red-50' : 'border-slate-300'
+                    }`}
                   >
-                    <option value={0}>Zona 0 - Sede Central (Ventanilla)</option>
-                    <option value={1}>Zona 1 - Centro & Barrio Norte</option>
-                    <option value={2}>Zona 2 - Sur & Estación</option>
-                    <option value={3}>Zona 3 - Este & Costanera</option>
+                    {[1, 2, 3].map((zOption) => {
+                      const ocupante = zonasOcupadas.get(zOption);
+                      const esMismoCobrador =
+                        editingCobrador && ocupante && Number(ocupante.id) === Number(editingCobrador.id);
+                      const estaOcupadaPorOtro = Boolean(ocupante && !esMismoCobrador);
+                      const labelZona = getZonaNombreLabel(zOption).titulo;
+
+                      return (
+                        <option key={zOption} value={zOption} disabled={estaOcupadaPorOtro}>
+                          {labelZona}
+                          {estaOcupadaPorOtro
+                            ? ` (Ocupada: ${ocupante?.apellido || ocupante?.nombre})`
+                            : ' (Disponible)'}
+                        </option>
+                      );
+                    })}
                   </select>
+                  {formErrors.zona && <p className="text-[11px] text-red-600 mt-1">{formErrors.zona}</p>}
                 </div>
 
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
-                    % Comisión por Recibo <span className="text-red-500">*</span>
+                    % Comisión por Cobro <span className="text-red-500">*</span>
                   </label>
                   <div className="relative">
                     <input
@@ -721,64 +771,47 @@ export const CobradoresAdmin: React.FC = () => {
                       min="0"
                       max="100"
                       step="1"
-                      value={formData.porcentajeComision}
-                      onChange={(e) => setFormData({ ...formData, porcentajeComision: Number(e.target.value) })}
+                      value={formData.comisionPorcentaje}
+                      onChange={(e) =>
+                        setFormData({ ...formData, comisionPorcentaje: Number(e.target.value) })
+                      }
                       className={`w-full px-3 py-2 text-xs border rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1A365D] ${
-                        formErrors.porcentajeComision ? 'border-red-500 bg-red-50' : 'border-slate-300'
+                        formErrors.comisionPorcentaje ? 'border-red-500 bg-red-50' : 'border-slate-300'
                       }`}
                     />
                     <span className="absolute right-3 top-1/2 transform -translate-y-1/2 text-xs text-slate-400 font-bold">
                       %
                     </span>
                   </div>
-                  {formErrors.porcentajeComision && (
-                    <p className="text-[11px] text-red-600 mt-1">{formErrors.porcentajeComision}</p>
+                  {formErrors.comisionPorcentaje && (
+                    <p className="text-[11px] text-red-600 mt-1">{formErrors.comisionPorcentaje}</p>
                   )}
                 </div>
               </div>
 
-              {/* Estado Activo Checkbox */}
-              <div className="flex items-center space-x-2 pt-1">
-                <input
-                  type="checkbox"
-                  id="activoCheckbox"
-                  checked={formData.activo}
-                  onChange={(e) => setFormData({ ...formData, activo: e.target.checked })}
-                  className="rounded border-slate-300 text-[#1A365D] focus:ring-[#1A365D]"
-                />
-                <label htmlFor="activoCheckbox" className="text-xs font-semibold text-slate-700 cursor-pointer">
-                  Cobrador habilitado y en actividad en la BD
-                </label>
-              </div>
-
-              {/* Observaciones */}
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Observaciones Internas
-                </label>
-                <textarea
-                  rows={2}
-                  placeholder="Detalles sobre vehículo asignado o disponibilidad horaria..."
-                  value={formData.observaciones}
-                  onChange={(e) => setFormData({ ...formData, observaciones: e.target.value })}
-                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1A365D]"
-                />
-              </div>
-
               {/* Form Actions */}
-              <div className="pt-3 border-t border-slate-100 flex items-center justify-end space-x-2">
+              <div className="pt-4 border-t border-slate-100 flex items-center justify-end space-x-2">
                 <button
                   type="button"
                   onClick={() => setIsModalOpen(false)}
+                  disabled={isSaving}
                   className="px-4 py-2 border border-slate-300 text-slate-700 text-xs font-semibold rounded-lg hover:bg-slate-50 transition-colors cursor-pointer"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-[#1A365D] hover:bg-[#142847] text-white text-xs font-bold rounded-lg transition-colors shadow-xs cursor-pointer"
+                  disabled={isSaving}
+                  className="px-5 py-2 bg-[#1A365D] hover:bg-[#142847] disabled:bg-slate-400 text-white text-xs font-bold rounded-lg transition-colors shadow-xs flex items-center space-x-1.5 cursor-pointer disabled:cursor-not-allowed"
                 >
-                  {editingCobrador ? 'Guardar Cambios en BD' : 'Confirmar Alta en BD'}
+                  {isSaving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>
+                    {isSaving
+                      ? 'Guardando...'
+                      : editingCobrador
+                      ? 'Guardar Cambios en BD'
+                      : 'Confirmar Alta en BD'}
+                  </span>
                 </button>
               </div>
             </form>
@@ -786,7 +819,7 @@ export const CobradoresAdmin: React.FC = () => {
         </div>
       )}
 
-      {/* Modal Confirmación de Eliminación */}
+      {/* Modal de Confirmación de Eliminación */}
       {cobradorToDelete && (
         <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-xl shadow-2xl max-w-md w-full border border-slate-200 p-6 text-center animate-in fade-in zoom-in-95 duration-150">
@@ -797,26 +830,29 @@ export const CobradoresAdmin: React.FC = () => {
             <p className="text-xs text-slate-600 mb-4 leading-relaxed">
               ¿Estás seguro de que deseas eliminar a{' '}
               <strong>
-                {cobradorToDelete.nombreCompleto ||
-                  `${(cobradorToDelete as any).nombre || ''} ${
-                    (cobradorToDelete as any).apellido || ''
-                  }`}
+                {cobradorToDelete.apellido
+                  ? `${cobradorToDelete.apellido}, ${cobradorToDelete.nombre}`
+                  : cobradorToDelete.nombreCompleto || `Cobrador #${cobradorToDelete.id}`}
               </strong>{' '}
-              (Zona {cobradorToDelete.zonaAsignada ?? (cobradorToDelete as any).zona})? La acción lo removerá de la base de datos de MySQL.
+              (Zona {getZonaNumero(cobradorToDelete)})? Esta acción eliminará permanentemente el registro
+              de la tabla <code>cobradores</code> de MySQL.
             </p>
 
             <div className="flex items-center justify-center space-x-3">
               <button
                 onClick={() => setCobradorToDelete(null)}
+                disabled={isSaving}
                 className="px-4 py-2 border border-slate-300 text-slate-700 text-xs font-semibold rounded-lg hover:bg-slate-50 transition-colors cursor-pointer"
               >
                 Cancelar
               </button>
               <button
                 onClick={confirmDelete}
-                className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded-lg transition-colors shadow-xs cursor-pointer"
+                disabled={isSaving}
+                className="px-4 py-2 bg-red-600 hover:bg-red-700 disabled:bg-slate-400 text-white text-xs font-bold rounded-lg transition-colors shadow-xs flex items-center space-x-1.5 cursor-pointer disabled:cursor-not-allowed"
               >
-                Sí, Eliminar de la BD
+                {isSaving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>{isSaving ? 'Eliminando...' : 'Sí, Eliminar de la BD'}</span>
               </button>
             </div>
           </div>

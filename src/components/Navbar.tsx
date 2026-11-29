@@ -113,7 +113,7 @@ export const Navbar: React.FC<NavbarProps> = () => {
     { id: 'socios', label: 'Padrón Socios', icon: Users, roles: ['ADMIN'] },
     { id: 'cobradores', label: 'Cobradores', icon: MapPin, roles: ['ADMIN'] },
     { id: 'instructores', label: 'Instructores', icon: Award, roles: ['ADMIN'] },
-    { id: 'casilleros', label: '100 Casilleros', icon: Grid, roles: ['ADMIN', 'COBRADOR'] },
+    { id: 'casilleros', label: '100 Casilleros', icon: Grid, roles: ['ADMIN', 'SOCIO'] },
     { id: 'actividades', label: 'Deportes', icon: Trophy, roles: ['ADMIN', 'INSTRUCTOR', 'SOCIO', 'PUBLICO'] },
     { id: 'asistencia', label: 'Asistencia', icon: ClipboardCheck, roles: ['ADMIN', 'INSTRUCTOR'] },
     { id: 'cobranza', label: 'Cobranza & Zonas', icon: Receipt, roles: ['ADMIN', 'COBRADOR'] },
@@ -140,6 +140,14 @@ export const Navbar: React.FC<NavbarProps> = () => {
         return 'inicio';
     }
   };
+
+  // Evitar que un rol permanezca en una pestaña no autorizada (ej. Cobrador en Casilleros)
+  useEffect(() => {
+    const activeNavItem = navItems.find((item) => item.id === activeTab);
+    if (activeNavItem && !activeNavItem.roles.includes(currentRole)) {
+      setActiveTab(getDefaultTabForRole(currentRole));
+    }
+  }, [activeTab, currentRole]);
 
   // Abrir modal de login limpiando errores previos
   const handleOpenLogin = (prefillEmail = '') => {
