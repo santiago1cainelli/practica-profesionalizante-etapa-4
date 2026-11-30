@@ -108,6 +108,7 @@ export type AppUser = Omit<users, 'password'> & {
 export type ActiveTab =
   | 'inicio'
   | 'dashboard'
+  | 'usuarios'
   | 'socios'
   | 'cobradores'
   | 'instructores'
@@ -147,6 +148,9 @@ export interface AppContextType {
 
   // Usuarios
   usersList: AppUser[];
+  agregarUsuario: (usuario: any) => Promise<boolean>;
+  actualizarUsuario: (usuario: AppUser) => Promise<boolean>;
+  eliminarUsuario: (id: string | number) => Promise<void>;
 
   // Socios CRUD
   socios: Socio[];

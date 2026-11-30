@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useClub } from '../context/AppProvider';
+import { SocioCategoria } from '../types';
 import clubHeroBg from '../assets/images/club_hero_bg_1789672186691.jpg';
 import clubArancelesBg from '../assets/images/club_aranceles_bg_1789673337907.jpg';
 import {
@@ -21,14 +22,54 @@ import {
   Check,
   Activity,
   Waves,
+  AlertCircle,
 } from 'lucide-react';
 
 interface GuestHomeProps {
   onOpenLoginModal?: () => void;
 }
 
+// ✅ Cálculo estatutario local de categoría, edad y antigüedad (idéntico a SocioFormModal)
+const calcularCategoriaEstatuto = (
+  fechaNacimientoStr: string,
+  fechaIngresoStr: string
+): { edad: number; antiguedadAnios: number; categoria: SocioCategoria } | null => {
+  const nac = new Date(fechaNacimientoStr);
+  const ing = new Date(fechaIngresoStr);
+  if (isNaN(nac.getTime()) || isNaN(ing.getTime())) return null;
+
+  const hoy = new Date();
+
+  let edad = hoy.getFullYear() - nac.getFullYear();
+  const mesDifEdad = hoy.getMonth() - nac.getMonth();
+  if (mesDifEdad < 0 || (mesDifEdad === 0 && hoy.getDate() < nac.getDate())) {
+    edad--;
+  }
+
+  let antiguedadAnios = hoy.getFullYear() - ing.getFullYear();
+  const mesDifAnt = hoy.getMonth() - ing.getMonth();
+  if (mesDifAnt < 0 || (mesDifAnt === 0 && hoy.getDate() < ing.getDate())) {
+    antiguedadAnios--;
+  }
+
+  const edadSegura = Math.max(0, edad);
+  const antiguedadSegura = Math.max(0, antiguedadAnios);
+
+  let categoria: SocioCategoria = 'ACTIVO';
+  if (edadSegura < 18) {
+    categoria = 'CADETE';
+  } else if (edadSegura >= 60 && antiguedadSegura >= 30) {
+    categoria = 'VITALICIO';
+  }
+
+  return {
+    edad: edadSegura,
+    antiguedadAnios: antiguedadSegura,
+    categoria,
+  };
+};
+
 export const GuestHome: React.FC<GuestHomeProps> = () => {
-  // ✅ Extraemos únicamente los métodos que existen en AppProvider (agregarSocio, setCurrentUser y login)
   const {
     setActiveTab,
     actividades,
@@ -36,9 +77,7 @@ export const GuestHome: React.FC<GuestHomeProps> = () => {
     usersList,
     agregarSocio,
     showToast,
-    setCurrentUser,
     currentUser,
-    login,
     openLoginModal,
   } = useClub();
 
@@ -50,110 +89,119 @@ export const GuestHome: React.FC<GuestHomeProps> = () => {
   const CASILLERO_MENSUAL_REF = 2500;
   const DESCUENTO_HIJO_REF = 1500;
 
-  // Estado del Formulario de Registro
-  const [formData, setFormData] = useState({
-    nombreCompleto: '',
-    dni: '',
-    email: '',
-    telefono: '',
-    direccion: '',
-    zonaCobro: 0,
-    fechaNacimiento: '2000-05-15',
-    actividadInteresId: '',
-  });
+  // ✅ Estados del Formulario iguales a SocioFormModal
+  const [nombre, setNombre] = useState('');
+  const [apellido, setApellido] = useState('');
+  const [dni, setDni] = useState('');
+  const [email, setEmail] = useState('');
+  const [telefono, setTelefono] = useState('');
+  const [direccion, setDireccion] = useState('');
+  const [localidad, setLocalidad] = useState('');
+  const [zonaCobro, setZonaCobro] = useState<number>(1);
+  const [fechaNacimiento, setFechaNacimiento] = useState('1998-05-15');
+  const [fechaIngreso, setFechaIngreso] = useState(
+    () => new Date().toISOString().split('T')[0]
+  );
+  const [errorMsg, setErrorMsg] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const [formSubmittedSuccess, setFormSubmittedSuccess] = useState<any | null>(null);
   const [selectedSportFilter, setSelectedSportFilter] = useState<string>('TODAS');
   const [showDirectLogin, setShowDirectLogin] = useState(false);
 
-  // ✅ Obtener nombre de la zona usando zonaAsignada (definido en AppContext)
-  const getNombreZona = (zonaId: number) => {
-    if (Number(zonaId) === 0) return 'Zona 0 - Sede Central (Ventanilla)';
-    const c = cobradores.find(
-      (cob) => Number(cob.zonaAsignada ?? (cob as any).zona) === Number(zonaId)
-    );
-    const nombreCob = c
-      ? c.nombreCompleto || `${c.nombre || ''} ${c.apellido || ''}`.trim()
-      : '';
-    return nombreCob ? `Zona ${zonaId} - ${nombreCob}` : `Zona ${zonaId}`;
-  };
+  // Cálculo visual dinámico de la categoría según estatuto
+  const previewCalculation =
+    fechaNacimiento && fechaIngreso
+      ? calcularCategoriaEstatuto(fechaNacimiento, fechaIngreso)
+      : null;
 
-  // Cálculo en tiempo real de la categoría para la vista previa del formulario
-  const getCategoryPreview = (birthDate: string) => {
-    if (!birthDate) return { label: 'Socio Activo', fee: CUOTA_ACTIVO_REF, isCadete: false };
-    const hoy = new Date();
-    const nac = new Date(birthDate);
-    let age = hoy.getFullYear() - nac.getFullYear();
-    const m = hoy.getMonth() - nac.getMonth();
-    if (m < 0 || (m === 0 && hoy.getDate() < nac.getDate())) age--;
-    if (isNaN(age) || age < 0) age = 20;
-
-    if (age < 18) {
+  // ✅ Generar opciones de zonas igual que en SocioFormModal
+  const zonasOpciones = [
+    { id: 0, label: 'Zona 0 - Sede Central (Club)' },
+    ...cobradores.map((c) => {
+      const zNum = Number(c.zonaAsignada ?? (c as any).zona ?? 0);
+      const nomCob = c.nombreCompleto || `${c.nombre || ''} ${c.apellido || ''}`.trim();
       return {
-        label: `Socio Cadete (${age} años)`,
-        fee: CUOTA_CADETE_REF,
-        isCadete: true,
+        id: zNum,
+        label: `Zona ${zNum} - ${nomCob}`,
       };
-    }
-    return {
-      label: `Socio Activo (${age} años)`,
-      fee: CUOTA_ACTIVO_REF,
-      isCadete: false,
-    };
+    }),
+  ];
+
+  // Obtener nombre de la zona para el mensaje de confirmación
+  const getNombreZona = (zonaId: number) => {
+    const encontrada = zonasOpciones.find((z) => z.id === Number(zonaId));
+    return encontrada ? encontrada.label : `Zona ${zonaId}`;
   };
 
-  const categoryPreview = getCategoryPreview(formData.fechaNacimiento);
-
-  // ✅ Registro utilizando agregarSocio del contexto
+  // ✅ Registro utilizando agregarSocio con estado siempre 'PENDIENTE'
   const handleRegisterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formData.nombreCompleto.trim() || !formData.dni.trim() || !formData.email.trim()) {
-      showToast('error', 'Campos incompletos', 'Por favor ingresa nombre, DNI y correo electrónico.');
+    setErrorMsg('');
+
+    if (
+      !nombre.trim() ||
+      !apellido.trim() ||
+      !dni.trim() ||
+      !fechaNacimiento ||
+      !fechaIngreso
+    ) {
+      setErrorMsg('Por favor complete todos los campos obligatorios.');
       return;
     }
 
-    const partesNombre = formData.nombreCompleto.trim().split(' ');
-    const nombre = partesNombre[0];
-    const apellido = partesNombre.slice(1).join(' ') || partesNombre[0];
-    const hoyStr = new Date().toISOString().split('T')[0];
+    const nombreTrim = nombre.trim();
+    const apellidoTrim = apellido.trim();
+    const nombreCompleto = `${nombreTrim} ${apellidoTrim}`.trim();
+    const categoriaCalculada: SocioCategoria = previewCalculation?.categoria || 'ACTIVO';
 
-    await agregarSocio({
-      nombre,
-      apellido,
-      nombreCompleto: formData.nombreCompleto.trim(),
-      dni: formData.dni.trim(),
-      email: formData.email.trim(),
-      telefono: formData.telefono.trim() || 'Sin teléfono',
-      direccion: formData.direccion.trim() || 'Domicilio no informado',
-      zonaCobro: Number(formData.zonaCobro),
-      categoria: categoryPreview.isCadete ? 'CADETE' : 'ACTIVO',
-      estado: 'ACTIVO',
-      fechaNacimiento: formData.fechaNacimiento,
-      fechaAlta: hoyStr,
-      fechaIngreso: hoyStr,
-      esTitularFamilia: false,
-      familiares: [],
-      actividadesIds: formData.actividadInteresId ? [formData.actividadInteresId] : [],
-    });
+    setIsSubmitting(true);
+    try {
+      await agregarSocio({
+        nombre: nombreTrim,
+        apellido: apellidoTrim,
+        nombreCompleto,
+        dni: dni.trim(),
+        email: email.trim(),
+        telefono: telefono.trim(),
+        direccion: direccion.trim(),
+        localidad: localidad.trim(),
+        zonaCobro,
+        fechaNacimiento,
+        fechaAlta: fechaIngreso,
+        fechaIngreso,
+        categoria: categoriaCalculada,
+        estado: 'PENDIENTE',
+        esTitularFamilia: false,
+        familiares: [],
+        actividadesIds: [],
+      } as any);
 
-    setFormSubmittedSuccess({
-      nombre: formData.nombreCompleto.trim(),
-      dni: formData.dni.trim(),
-      categoria: categoryPreview.label,
-      cuota: categoryPreview.fee,
-      zona: getNombreZona(Number(formData.zonaCobro)),
-    });
+      setFormSubmittedSuccess({
+        nombre: nombreCompleto,
+        dni: dni.trim(),
+        categoria: categoriaCalculada,
+        zona: getNombreZona(zonaCobro),
+        estado: 'PENDIENTE',
+      });
 
-    setFormData({
-      nombreCompleto: '',
-      dni: '',
-      email: '',
-      telefono: '',
-      direccion: '',
-      zonaCobro: 0,
-      fechaNacimiento: '2000-05-15',
-      actividadInteresId: '',
-    });
+      // Resetear formulario a valores iniciales
+      setNombre('');
+      setApellido('');
+      setDni('');
+      setEmail('');
+      setTelefono('');
+      setDireccion('');
+      setLocalidad('');
+      setZonaCobro(1);
+      setFechaNacimiento('1998-05-15');
+      setFechaIngreso(new Date().toISOString().split('T')[0]);
+    } catch (error) {
+      setErrorMsg('Ocurrió un error al guardar los datos del socio en la base de datos.');
+      showToast('error', 'Error de guardado', 'No se pudo persistir el socio en el servidor.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   // Filtrado de Deportes
@@ -165,28 +213,6 @@ export const GuestHome: React.FC<GuestHomeProps> = () => {
     const filtroNorm = selectedSportFilter.toLowerCase();
     return catNorm.includes(filtroNorm) || nomNorm.includes(filtroNorm);
   });
-
-  // ✅ Opciones de zonas sin duplicados y usando zonaAsignada
-  const zonasOpcionesForm = [
-    {
-      id: 0,
-      label: 'Zona 0 - Sede Central (Pago por Ventanilla)',
-      desc: 'Pago presencial en ventanilla del club',
-    },
-    ...[1, 2, 3].map((zonaNum) => {
-      const cob = cobradores.find(
-        (c) => Number(c.zonaAsignada ?? (c as any).zona) === zonaNum
-      );
-      const nombreCob = cob
-        ? cob.nombreCompleto || `${cob.nombre || ''} ${cob.apellido || ''}`.trim()
-        : 'Cobrador Asignado';
-      return {
-        id: zonaNum,
-        label: `Zona ${zonaNum} - ${nombreCob}`,
-        desc: `Cobranza domiciliaria a cargo de ${nombreCob}`,
-      };
-    }),
-  ];
 
   return (
     <div className="space-y-16 pb-12">
@@ -647,7 +673,6 @@ export const GuestHome: React.FC<GuestHomeProps> = () => {
             const cupoDisponible = cupoMax - cupoOcup;
             const costoMensual = Number(act.costoMensual || act.arancel || 0);
 
-            // ✅ Normalización de días y horarios compatibles con el esquema de BD
             const diasStr =
               act.diasSemana ||
               (Array.isArray(act.dias) ? act.dias.join(', ') : act.dias) ||
@@ -720,42 +745,48 @@ export const GuestHome: React.FC<GuestHomeProps> = () => {
         </div>
       </section>
 
-      {/* 5. FORMULARIO DE ALTA ONLINE */}
+      {/* 5. FORMULARIO DE ALTA ONLINE (IDÉNTICO A SocioFormModal CON ESTADO PENDIENTE) */}
       {!isLoggedIn && (
         <section
           id="asociarse"
-          className="bg-white rounded-2xl border-2 border-slate-200 shadow-xl overflow-hidden p-6 sm:p-10"
+          className="max-w-2xl mx-auto bg-white rounded-lg shadow-2xl overflow-hidden border border-slate-300"
         >
-          <div className="max-w-4xl mx-auto">
-            <div className="text-center max-w-xl mx-auto mb-8">
-              <span className="px-3 py-1 rounded-full bg-red-100 text-[#C53030] text-xs font-black uppercase tracking-wider">
-                Solicitud de Admisión Online
+          {/* Header igual a SocioFormModal */}
+          <div className="flex items-center justify-between px-6 py-3.5 bg-[#1A365D] text-white border-b-2 border-[#C53030]">
+            <div className="flex items-center space-x-2">
+              <UserCheck className="w-5 h-5 text-red-400" />
+              <span className="font-bold text-sm tracking-wide">
+                SOLICITUD DE ALTA DE NUEVO SOCIO (BD)
               </span>
-              <h2 className="text-2xl sm:text-3xl font-black text-slate-900 mt-2 uppercase">
-                Completá tu Solicitud de Ingreso (BD)
-              </h2>
-              <p className="text-slate-600 text-xs sm:text-sm mt-1">
-                Ingresá tus datos para darte de alta en la base de datos de MySQL del club.
-              </p>
             </div>
+            <span className="px-2.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[10px] font-bold uppercase tracking-wider">
+              Estado Inicial: PENDIENTE
+            </span>
+          </div>
 
+          <div className="p-6 space-y-4">
             {formSubmittedSuccess && (
-              <div className="mb-8 p-6 bg-emerald-50 border-2 border-emerald-300 rounded-xl animate-in fade-in zoom-in-95">
+              <div className="p-5 bg-emerald-50 border-2 border-emerald-300 rounded-xl animate-in fade-in zoom-in-95">
                 <div className="flex items-start space-x-3">
-                  <CheckCircle2 className="w-8 h-8 text-emerald-600 shrink-0" />
+                  <CheckCircle2 className="w-7 h-7 text-emerald-600 shrink-0" />
                   <div className="flex-1">
-                    <h3 className="text-lg font-bold text-emerald-950">
+                    <h3 className="text-base font-bold text-emerald-950">
                       ¡Felicitaciones, {formSubmittedSuccess.nombre}!
                     </h3>
                     <p className="text-xs text-emerald-800 mt-1 leading-relaxed">
-                      Tu solicitud fue asentada correctamente en la base de datos como
-                      <strong> {formSubmittedSuccess.categoria}</strong> asignado a
-                      <strong> {formSubmittedSuccess.zona}</strong>.
+                      Tu solicitud fue asentada correctamente en la base de datos como{' '}
+                      <strong>{formSubmittedSuccess.categoria}</strong> asignado a{' '}
+                      <strong>{formSubmittedSuccess.zona}</strong> con estado{' '}
+                      <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-bold border border-amber-300">
+                        {formSubmittedSuccess.estado}
+                      </span>
+                      .
                     </p>
-                    <div className="mt-4 flex flex-wrap gap-2">
+                    <div className="mt-3 flex flex-wrap gap-2">
                       <button
+                        type="button"
                         onClick={() => setFormSubmittedSuccess(null)}
-                        className="px-4 py-2 bg-emerald-700 text-white rounded-md text-xs font-bold hover:bg-emerald-800 cursor-pointer"
+                        className="px-4 py-1.5 bg-emerald-700 text-white rounded-md text-xs font-bold hover:bg-emerald-800 cursor-pointer"
                       >
                         Inscribir a otro socio
                       </button>
@@ -765,102 +796,97 @@ export const GuestHome: React.FC<GuestHomeProps> = () => {
               </div>
             )}
 
-            <form onSubmit={handleRegisterSubmit} className="space-y-6">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {/* Form Body idéntico a SocioFormModal */}
+            <form
+              onSubmit={handleRegisterSubmit}
+              className="space-y-4 text-xs sm:text-sm text-slate-800"
+            >
+              {errorMsg && (
+                <div className="p-3 bg-red-50 border-l-4 border-red-500 text-red-700 text-xs flex items-center space-x-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{errorMsg}</span>
+                </div>
+              )}
+
+              {/* Cálculo dinámico de categoría */}
+              {previewCalculation && (
+                <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg flex items-center justify-between">
+                  <div>
+                    <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
+                      Cálculo Automático de Categoría:
+                    </span>
+                    <span className="text-xs text-slate-700">
+                      Edad calculada: <strong>{previewCalculation.edad} años</strong> • Antigüedad:{' '}
+                      <strong>{previewCalculation.antiguedadAnios} años</strong>
+                    </span>
+                  </div>
+                  <span
+                    className={`px-3 py-1 rounded-full text-xs font-black uppercase tracking-wider ${
+                      previewCalculation.categoria === 'CADETE'
+                        ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                        : previewCalculation.categoria === 'VITALICIO'
+                        ? 'bg-purple-100 text-purple-800 border border-purple-300'
+                        : 'bg-blue-100 text-blue-800 border border-blue-300'
+                    }`}
+                  >
+                    {previewCalculation.categoria}
+                  </span>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
-                    Nombre y Apellido Completo *
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Nombre *
                   </label>
                   <input
                     type="text"
                     required
-                    placeholder="Ej: Lucía Martínez"
-                    value={formData.nombreCompleto}
-                    onChange={(e) => setFormData({ ...formData, nombreCompleto: e.target.value })}
-                    className="w-full px-3.5 py-2.5 border border-slate-300 rounded-lg text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-red-500 focus:border-red-500"
+                    value={nombre}
+                    onChange={(e) => setNombre(e.target.value)}
+                    placeholder="Ej. Juan"
+                    className="w-full px-3 py-2 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
-                    DNI / Documento *
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Apellido *
                   </label>
                   <input
                     type="text"
                     required
-                    placeholder="Ej: 38450192"
-                    value={formData.dni}
-                    onChange={(e) => setFormData({ ...formData, dni: e.target.value })}
-                    className="w-full px-3.5 py-2.5 border border-slate-300 rounded-lg text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-red-500 focus:border-red-500"
+                    value={apellido}
+                    onChange={(e) => setApellido(e.target.value)}
+                    placeholder="Ej. Pérez"
+                    className="w-full px-3 py-2 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
-                    Correo Electrónico *
-                  </label>
-                  <input
-                    type="email"
-                    required
-                    placeholder="ejemplo@correo.com"
-                    value={formData.email}
-                    onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                    className="w-full px-3.5 py-2.5 border border-slate-300 rounded-lg text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-red-500 focus:border-red-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
-                    Teléfono de Contacto
-                  </label>
-                  <input
-                    type="tel"
-                    placeholder="(03482) 15-442200"
-                    value={formData.telefono}
-                    onChange={(e) => setFormData({ ...formData, telefono: e.target.value })}
-                    className="w-full px-3.5 py-2.5 border border-slate-300 rounded-lg text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-red-500 focus:border-red-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
-                    Fecha de Nacimiento *
-                  </label>
-                  <input
-                    type="date"
-                    required
-                    value={formData.fechaNacimiento}
-                    onChange={(e) => setFormData({ ...formData, fechaNacimiento: e.target.value })}
-                    className="w-full px-3.5 py-2.5 border border-slate-300 rounded-lg text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-red-500 focus:border-red-500"
-                  />
-                  <p className="text-[11px] text-slate-500 mt-1">
-                    Categorización: <strong className="text-slate-800">{categoryPreview.label}</strong>
-                  </p>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
-                    Dirección / Domicilio
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    DNI Único *
                   </label>
                   <input
                     type="text"
-                    placeholder="Calle y número de puerta"
-                    value={formData.direccion}
-                    onChange={(e) => setFormData({ ...formData, direccion: e.target.value })}
-                    className="w-full px-3.5 py-2.5 border border-slate-300 rounded-lg text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-red-500 focus:border-red-500"
+                    required
+                    value={dni}
+                    onChange={(e) => setDni(e.target.value)}
+                    placeholder="Sin puntos ni guiones"
+                    className="w-full px-3 py-2 border border-slate-300 rounded text-xs font-mono focus:ring-1 focus:ring-blue-500 focus:outline-none"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
-                    Zona de Cobro Preferida
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Zona de Cobro Asignada *
                   </label>
                   <select
-                    value={formData.zonaCobro}
-                    onChange={(e) => setFormData({ ...formData, zonaCobro: Number(e.target.value) })}
-                    className="w-full px-3.5 py-2.5 border border-slate-300 rounded-lg text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-red-500 focus:border-red-500"
+                    value={zonaCobro}
+                    onChange={(e) => setZonaCobro(Number(e.target.value))}
+                    className="w-full px-3 py-2 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none bg-white"
                   >
-                    {zonasOpcionesForm.map((z) => (
+                    {zonasOpciones.map((z) => (
                       <option key={z.id} value={z.id}>
                         {z.label}
                       </option>
@@ -869,33 +895,100 @@ export const GuestHome: React.FC<GuestHomeProps> = () => {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
-                    Deporte de Interés (Opcional)
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Fecha de Nacimiento *
                   </label>
-                  <select
-                    value={formData.actividadInteresId}
-                    onChange={(e) => setFormData({ ...formData, actividadInteresId: e.target.value })}
-                    className="w-full px-3.5 py-2.5 border border-slate-300 rounded-lg text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-red-500 focus:border-red-500"
-                  >
-                    <option value="">Solo Cuota Social (Sin disciplina adicional)</option>
-                    {actividades.map((act) => (
-                      <option key={act.id} value={act.id}>
-                        {act.nombre}
-                      </option>
-                    ))}
-                  </select>
+                  <input
+                    type="date"
+                    required
+                    value={fechaNacimiento}
+                    onChange={(e) => setFechaNacimiento(e.target.value)}
+                    className="w-full px-3 py-2 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none"
+                  />
+                  <p className="text-[10px] text-slate-500 mt-0.5">
+                    Cadete: &lt; 18 años | Activo: &ge; 18 años
+                  </p>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Fecha de Ingreso / Alta al Club *
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={fechaIngreso}
+                    onChange={(e) => setFechaIngreso(e.target.value)}
+                    className="w-full px-3 py-2 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none"
+                  />
+                  <p className="text-[10px] text-slate-500 mt-0.5">
+                    Vitalicio: &ge; 30 años de antigüedad
+                  </p>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Correo Electrónico
+                  </label>
+                  <input
+                    type="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="ejemplo@correo.com"
+                    className="w-full px-3 py-2 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Teléfono Celular
+                  </label>
+                  <input
+                    type="tel"
+                    value={telefono}
+                    onChange={(e) => setTelefono(e.target.value)}
+                    placeholder="011 15-xxxx-xxxx"
+                    className="w-full px-3 py-2 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Dirección / Domicilio para Cobrador
+                  </label>
+                  <input
+                    type="text"
+                    value={direccion}
+                    onChange={(e) => setDireccion(e.target.value)}
+                    placeholder="Calle, número, piso y depto"
+                    className="w-full px-3 py-2 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Localidad
+                  </label>
+                  <input
+                    type="text"
+                    value={localidad}
+                    onChange={(e) => setLocalidad(e.target.value)}
+                    placeholder="Ej. San Lorenzo"
+                    className="w-full px-3 py-2 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none"
+                  />
                 </div>
               </div>
 
-              <div className="pt-4 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-4">
-                <div className="text-xs text-slate-500 text-center sm:text-left">
-                  Al enviar tu solicitud, aceptas el Estatuto Oficial del Club Social y Deportivo "El Globo".
-                </div>
+              <div className="pt-4 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3">
+                <span className="text-[11px] text-slate-500">
+                  La solicitud quedará registrada en estado <strong>PENDIENTE</strong> de aprobación.
+                </span>
                 <button
                   type="submit"
-                  className="w-full sm:w-auto px-8 py-3 bg-[#C53030] hover:bg-[#9B2C2C] text-white font-bold text-sm rounded-lg shadow-md hover:shadow-lg transition-all cursor-pointer"
+                  disabled={isSubmitting}
+                  className="w-full sm:w-auto px-4 py-2 bg-[#1A365D] hover:bg-[#2B6CB0] disabled:bg-slate-400 text-white rounded text-xs font-bold transition-colors shadow-xs cursor-pointer"
                 >
-                  Confirmar y Registrarme en la BD
+                  {isSubmitting ? 'Guardando...' : 'Registrar Socio en BD'}
                 </button>
               </div>
             </form>

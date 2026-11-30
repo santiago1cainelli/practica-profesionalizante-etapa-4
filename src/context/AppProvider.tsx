@@ -454,6 +454,80 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setRendiciones([]);
   };
 
+  // Sanitización de payload según esquema de tabla `users` (el_globo.sql)
+  const sanitizeUserPayload = (user: any, isEdit = false) => {
+    const payload: any = {};
+    if (user.email !== undefined) payload.email = String(user.email).trim().toLowerCase();
+    if (user.password && String(user.password).trim() !== '') {
+      payload.password = String(user.password);
+    }
+    if (user.role !== undefined) payload.role = user.role;
+    if (user.activo !== undefined) payload.activo = Boolean(user.activo);
+
+    // Relaciones exclusivas según rol (evita conflictos de claves únicas en MySQL)
+    payload.socioId =
+      user.role === 'SOCIO' && user.socioId ? Number(user.socioId) : null;
+    payload.instructorId =
+      user.role === 'INSTRUCTOR' && user.instructorId ? Number(user.instructorId) : null;
+    payload.cobradorId =
+      user.role === 'COBRADOR' && user.cobradorId ? Number(user.cobradorId) : null;
+
+    if (!isEdit && !payload.password) {
+      throw new Error('La contraseña es obligatoria para crear un usuario.');
+    }
+
+    return payload;
+  };
+
+  const agregarUsuario = async (nuevoUsuario: any): Promise<boolean> => {
+    try {
+      const payload = sanitizeUserPayload(nuevoUsuario, false);
+      const data = await usersApi.create(payload);
+      setUsersList((prev) => [...prev, { ...nuevoUsuario, ...data }]);
+      showToast('success', 'Usuario creado', `Se registró ${payload.email} (${payload.role}).`);
+      return true;
+    } catch (error: any) {
+      const msg = error.response?.data?.message || error.message || 'Error al crear usuario';
+      showToast('error', 'Error al crear usuario', Array.isArray(msg) ? msg.join(', ') : msg);
+      return false;
+    }
+  };
+
+  const actualizarUsuario = async (usuarioActualizado: AppUser): Promise<boolean> => {
+    try {
+      const payload = sanitizeUserPayload(usuarioActualizado, true);
+      const res = await usersApi.update(usuarioActualizado.id, payload);
+      setUsersList((prev) =>
+        prev.map((u) =>
+          String(u.id) === String(usuarioActualizado.id)
+            ? { ...u, ...usuarioActualizado, ...res }
+            : u
+        )
+      );
+      showToast('success', 'Usuario actualizado', 'Los permisos y datos de acceso fueron guardados.');
+      return true;
+    } catch (error: any) {
+      const msg = error.response?.data?.message || error.message || 'Error al actualizar usuario';
+      showToast('error', 'Error al actualizar usuario', Array.isArray(msg) ? msg.join(', ') : msg);
+      return false;
+    }
+  };
+
+  const eliminarUsuario = async (id: string | number) => {
+    if (String(currentUser?.id) === String(id)) {
+      showToast('warning', 'Acción denegada', 'No puedes eliminar tu propio usuario administrador en sesión.');
+      return;
+    }
+    try {
+      await usersApi.remove(id);
+      setUsersList((prev) => prev.filter((u) => String(u.id) !== String(id)));
+      showToast('info', 'Usuario eliminado', 'El acceso al sistema fue revocado.');
+    } catch (error: any) {
+      const msg = error.response?.data?.message || 'Error al eliminar usuario';
+      showToast('error', 'Error al eliminar', Array.isArray(msg) ? msg.join(', ') : msg);
+    }
+  };
+
   // Helper para sanitizar objetos de socio antes de enviar al backend (evita errores 400 por forbidNonWhitelisted)
   const sanitizeSocioPayload = (socio: any) => {
     const payload: any = {};

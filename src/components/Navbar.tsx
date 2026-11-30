@@ -110,6 +110,7 @@ export const Navbar: React.FC<NavbarProps> = () => {
   }[] = [
     { id: 'inicio', label: 'Inicio / Club', icon: Home, roles: ['ADMIN', 'COBRADOR', 'INSTRUCTOR', 'SOCIO', 'PUBLICO'] },
     { id: 'dashboard', label: 'Tablero', icon: LayoutDashboard, roles: ['ADMIN'] },
+    { id: 'usuarios', label: 'Usuarios', icon: ShieldCheck, roles: ['ADMIN'] }, // ✅ Solo visible para ADMIN
     { id: 'socios', label: 'Padrón Socios', icon: Users, roles: ['ADMIN'] },
     { id: 'cobradores', label: 'Cobradores', icon: MapPin, roles: ['ADMIN'] },
     { id: 'instructores', label: 'Instructores', icon: Award, roles: ['ADMIN'] },
@@ -141,7 +142,7 @@ export const Navbar: React.FC<NavbarProps> = () => {
     }
   };
 
-  // Evitar que un rol permanezca en una pestaña no autorizada (ej. Cobrador en Casilleros)
+  // Evitar que un rol permanezca en una pestaña no autorizada (ej. Cobrador en Casilleros o no-ADMIN en Usuarios)
   useEffect(() => {
     const activeNavItem = navItems.find((item) => item.id === activeTab);
     if (activeNavItem && !activeNavItem.roles.includes(currentRole)) {

@@ -15,6 +15,7 @@ import { SocioPortal } from './components/SocioPortal';
 import { GuestHome } from './components/GuestHome';
 import { PlanDocumentModal } from './components/PlanDocumentModal';
 import { Building2, ShieldCheck, Heart } from 'lucide-react';
+import { UsuariosView } from './components/UsuariosView.tsx';
 
 const AppContent: React.FC = () => {
   const { activeTab, setActiveTab, currentUser } = useClub();
@@ -26,6 +27,8 @@ const AppContent: React.FC = () => {
         return <GuestHome />;
       case 'dashboard':
         return <Dashboard />;
+      case 'usuarios':
+        return <UsuariosView />;
       case 'socios':
         return <SocioList />;
       case 'cobradores':

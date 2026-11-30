@@ -3,14 +3,11 @@ export type UserRole = 'ADMIN' | 'COBRADOR' | 'INSTRUCTOR' | 'SOCIO' | 'PUBLICO'
 export type SocioCategoria = 'CADETE' | 'ACTIVO' | 'VITALICIO';
 
 export type SocioEstado =
+  | 'PENDIENTE'
   | 'ACTIVO'
   | 'MOROSO'
   | 'SUSPENDIDO'
-  | 'BAJA'
-  | 'AL_DIA'
-  | 'DEUDOR_1_MES'
-  | 'SUSPENDIDO_MOROSIDAD'
-  | 'EXENTO_VITALICIO';
+  | 'BAJA';
 
 export type TurnoActividad = 'MATUTINO' | 'VESPERTINO' | 'NOCTURNO';
 
