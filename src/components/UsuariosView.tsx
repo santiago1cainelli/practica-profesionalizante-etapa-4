@@ -57,26 +57,6 @@ export const UsuariosView: React.FC = () => {
   const [formError, setFormError] = useState<string>('');
   const [submitting, setSubmitting] = useState(false);
 
-  // 🔒 BLOQUEO ESTRICTO PARA ROLES DISTINTOS DE ADMIN
-  if (!currentUser || currentUser.role !== 'ADMIN') {
-    return (
-      <div className="flex flex-col items-center justify-center min-h-[60vh] p-6 text-center">
-        <div className="bg-red-50 border border-red-200 rounded-2xl p-8 max-w-md shadow-sm">
-          <div className="w-16 h-16 bg-red-100 text-red-600 rounded-full flex items-center justify-center mx-auto mb-4">
-            <ShieldAlert className="w-8 h-8" />
-          </div>
-          <h2 className="text-xl font-bold text-gray-900 mb-2">Acceso Restringido</h2>
-          <p className="text-sm text-gray-600">
-            Esta sección es de uso exclusivo para usuarios con rol{' '}
-            <span className="font-semibold text-red-700">ADMINISTRADOR</span>. Tu perfil actual (
-            <span className="font-mono font-semibold">{currentUser?.role || 'INVITADO'}</span>) no posee
-            permisos para gestionar credenciales del sistema.
-          </p>
-        </div>
-      </div>
-    );
-  }
-
   // Helper para extraer el ID vinculado ya sea desde el objeto anidado o el campo plano
   const getEntityId = (user: any, key: 'socio' | 'instructor' | 'cobrador'): string => {
     const idField = `${key}Id`;
@@ -124,7 +104,7 @@ export const UsuariosView: React.FC = () => {
     return 'Sin entidad vinculada';
   };
 
-  // Entidades disponibles (excluyendo las ya asignadas a otros usuarios por UNIQUE constraint)
+  // ✅ TODOS LOS HOOKS (useMemo) DEBEN IR ANTES DE CUALQUIER RETURN CONDICIONAL
   const availableSocios = useMemo(() => {
     const usedIds = new Set(
       usersList
@@ -151,6 +131,39 @@ export const UsuariosView: React.FC = () => {
     );
     return cobradores.filter((c: any) => !usedIds.has(String(c.id)));
   }, [cobradores, usersList, formData.id]);
+
+  const filteredUsers = useMemo(() => {
+    return usersList.filter((u: AppUser) => {
+      const linkedLabel = getLinkedEntityLabel(u).toLowerCase();
+      const matchesSearch =
+        (u.email || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+        linkedLabel.includes(searchTerm.toLowerCase());
+      const matchesRole = roleFilter === 'TODOS' || u.role === roleFilter;
+
+      return matchesSearch && matchesRole;
+    });
+  }, [usersList, searchTerm, roleFilter, socios, instructores, cobradores]);
+
+  // 🔒 BLOQUEO ESTRICTO PARA ROLES DISTINTOS DE ADMIN (ahora seguro después de los hooks)
+  const normalizedRole = currentUser?.role ? String(currentUser.role).trim().toUpperCase() : '';
+  if (!currentUser || normalizedRole !== 'ADMIN') {
+    return (
+      <div className="flex flex-col items-center justify-center min-h-[60vh] p-6 text-center">
+        <div className="bg-red-50 border border-red-200 rounded-2xl p-8 max-w-md shadow-sm">
+          <div className="w-16 h-16 bg-red-100 text-red-600 rounded-full flex items-center justify-center mx-auto mb-4">
+            <ShieldAlert className="w-8 h-8" />
+          </div>
+          <h2 className="text-xl font-bold text-gray-900 mb-2">Acceso Restringido</h2>
+          <p className="text-sm text-gray-600">
+            Esta sección es de uso exclusivo para usuarios con rol{' '}
+            <span className="font-semibold text-red-700">ADMINISTRADOR</span>. Tu perfil actual (
+            <span className="font-mono font-semibold">{currentUser?.role || 'INVITADO'}</span>) no posee
+            permisos para gestionar credenciales del sistema.
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   const handleOpenEdit = (user: any) => {
     setIsEditing(true);
@@ -184,19 +197,6 @@ export const UsuariosView: React.FC = () => {
     setIsModalOpen(true);
   };
 
-// Filtrado de usuarios
-  const filteredUsers = useMemo(() => {
-    return usersList.filter((u: AppUser) => {
-      const linkedLabel = getLinkedEntityLabel(u).toLowerCase();
-      const matchesSearch =
-        (u.email || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-        linkedLabel.includes(searchTerm.toLowerCase());
-      const matchesRole = roleFilter === 'TODOS' || u.role === roleFilter;
-
-      return matchesSearch && matchesRole;
-    });
-  }, [usersList, searchTerm, roleFilter, socios, instructores, cobradores]);
-
   // Handlers de Modal
   const handleOpenCreate = () => {
     setIsEditing(false);
@@ -226,18 +226,6 @@ export const UsuariosView: React.FC = () => {
       [field]: value,
       email: predefinedEmail,
     }));
-  };
-
-  // Helper para formatear fecha evitando desfase UTC
-  const formatFechaAlta = (fecha?: string) => {
-    if (!fecha) return new Date().toLocaleDateString('es-AR');
-    if (/^\d{4}-\d{2}-\d{2}$/.test(fecha)) {
-      const [year, month, day] = fecha.split('-');
-      return `${day}/${month}/${year}`;
-    }
-    return new Date(fecha).toLocaleDateString('es-AR', {
-      timeZone: 'America/Argentina/Buenos_Aires',
-    });
   };
 
   const buildCleanPayload = (editing: boolean) => {
@@ -308,10 +296,8 @@ export const UsuariosView: React.FC = () => {
 
       if (isEditing && formData.id) {
         try {
-          // 1. Intentar primero con PATCH /users/:id (estándar de useApi.js)
           await api.patch(`/users/${formData.id}`, payload);
         } catch (patchErr: any) {
-          // 2. Si el backend responde 404 (Cannot PATCH /api/users/:id), probar con PUT /users/:id
           if (patchErr?.response?.status === 404) {
             await api.put(`/users/${formData.id}`, payload);
           } else {
@@ -397,7 +383,6 @@ export const UsuariosView: React.FC = () => {
     }
   };
 
-  // El correo es editable solo si el rol es ADMIN (ya que no depende de Socio, Instructor o Cobrador)
   const isEmailLocked = formData.role !== 'ADMIN';
 
   return (
@@ -504,11 +489,11 @@ export const UsuariosView: React.FC = () => {
                       </td>
                       <td className="py-3.5 px-4 text-gray-500 text-xs">
                         {user.createdAt
-                            ? new Date(user.createdAt).toLocaleDateString('es-AR', {
-                                timeZone: 'America/Argentina/Buenos_Aires',
+                          ? new Date(user.createdAt).toLocaleDateString('es-AR', {
+                              timeZone: 'America/Argentina/Buenos_Aires',
                             })
-                            : new Date().toLocaleDateString('es-AR')}
-                        </td>
+                          : new Date().toLocaleDateString('es-AR')}
+                      </td>
                       <td className="py-3.5 px-4 text-right">
                         <div className="inline-flex items-center gap-2">
                           <button
@@ -659,7 +644,7 @@ export const UsuariosView: React.FC = () => {
                 </div>
               )}
 
-              {/* Email (Predefinido y bloqueado cuando hay entidad vinculada) */}
+              {/* Email */}
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">
                   <span className="flex items-center gap-1.5">

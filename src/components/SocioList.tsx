@@ -15,11 +15,13 @@ import {
   Banknote,
   LayoutGrid,
   List,
+  Clock,
 } from 'lucide-react';
 import { socios, actividades } from '../types';
 import { useClub } from '../context/AppProvider';
 import { useApi } from '../hooks/useApi';
 import { SocioFormModal } from './SocioFormModal';
+import { SolicitudesPendientesModal } from './SolicitudesPendientesModal';
 import { FamiliarModal } from './FamiliarModal';
 
 const CUOTA_ACTIVO_DEFAULT = 8500;
@@ -49,6 +51,11 @@ export const SocioList: React.FC = () => {
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [socioToEdit, setSocioToEdit] = useState<socios | any | null>(null);
   const [socioFamilia, setSocioFamilia] = useState<socios | any | null>(null);
+  const [isPendientesOpen, setIsPendientesOpen] = useState(false);
+
+  const cantidadPendientes = socios.filter(
+    (s) => (s.estado || '').toUpperCase() === 'PENDIENTE'
+  ).length;
 
   // Helper para obtener el nombre de la Zona usando zonaAsignada
   const getNombreZona = (zonaCobro?: number) => {
@@ -311,6 +318,18 @@ export const SocioList: React.FC = () => {
             <UserPlus className="w-4 h-4" />
             <span>Alta Nuevo Socio</span>
           </button>
+          <button
+            onClick={() => setIsPendientesOpen(true)}
+            className="px-3.5 py-2 bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold rounded-lg shadow-sm transition-colors flex items-center space-x-1.5 cursor-pointer relative"
+          >
+            <Clock className="w-4 h-4" />
+            <span>Pendientes</span>
+            {cantidadPendientes > 0 && (
+              <span className="ml-1 px-1.5 py-0.2 bg-white text-amber-800 rounded-full text-[10px] font-black">
+                {cantidadPendientes}
+              </span>
+            )}
+          </button>
         </div>
       </div>
 
@@ -396,6 +415,7 @@ export const SocioList: React.FC = () => {
           >
             <option value="TODOS">Todos los Estados</option>
             <option value="ACTIVO">Activo / Al Día</option>
+            <option value="PENDIENTE">Pendiente de Aprobación</option>
             <option value="MOROSO">Moroso</option>
             <option value="SUSPENDIDO">Suspendido por Morosidad</option>
             <option value="BAJA">Baja</option>
@@ -432,6 +452,7 @@ export const SocioList: React.FC = () => {
               socio.estado === 'SUSPENDIDO' ||
               socio.estado === 'BAJA';
             const isDeudor = socio.estado === 'MOROSO';
+            const isPendiente = socio.estado === 'PENDIENTE';
             const nombreCompleto = socio.nombreCompleto || `${socio.nombre} ${socio.apellido}`;
             const numeroSocio = socio.numeroSocio || socio.id;
             const cuotaInfo = getCuotaInfo(socio);
@@ -471,6 +492,8 @@ export const SocioList: React.FC = () => {
                         className={`px-2 py-0.5 rounded text-[10px] font-bold ${
                           isSuspended
                             ? 'bg-red-600 text-white'
+                            : isPendiente
+                            ? 'bg-amber-600 text-white'
                             : isDeudor
                             ? 'bg-amber-500 text-white'
                             : 'bg-emerald-600 text-white'
@@ -812,6 +835,11 @@ export const SocioList: React.FC = () => {
       <FamiliarModal
         socio={socioFamilia}
         onClose={() => setSocioFamilia(null)}
+      />
+
+      <SolicitudesPendientesModal
+        isOpen={isPendientesOpen}
+        onClose={() => setIsPendientesOpen(false)}
       />
     </div>
   );

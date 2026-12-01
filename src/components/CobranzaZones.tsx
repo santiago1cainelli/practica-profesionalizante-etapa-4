@@ -387,7 +387,7 @@ export const CobranzaZones: React.FC = () => {
           </div>
           <h1 className="text-xl sm:text-2xl font-black text-[#1A365D] tracking-tight flex items-center space-x-2">
             <Receipt className="w-6 h-6 text-[#C53030]" />
-            <span>Gestión de Cobranza por Zonas (0 a 3)</span>
+            <span>Gestión de Cobranza por Zonas</span>
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
             Emisión de recibos multiconcepto y control de cobro domiciliario registrado en la base de datos.

@@ -121,7 +121,6 @@ export const SocioFormModal: React.FC<SocioFormModalProps> = ({
 
   // ✅ Generar opciones de zonas usando zonaAsignada (definido en AppContext)
   const zonasOpciones = [
-    { id: 0, label: 'Zona 0 - Sede Central (Club)' },
     ...cobradores.map((c) => {
       const zNum = Number(c.zonaAsignada ?? (c as any).zona ?? 0);
       const nomCob = c.nombreCompleto || `${c.nombre || ''} ${c.apellido || ''}`.trim();

@@ -99,9 +99,6 @@ export const GuestHome: React.FC<GuestHomeProps> = () => {
   const [localidad, setLocalidad] = useState('');
   const [zonaCobro, setZonaCobro] = useState<number>(1);
   const [fechaNacimiento, setFechaNacimiento] = useState('1998-05-15');
-  const [fechaIngreso, setFechaIngreso] = useState(
-    () => new Date().toISOString().split('T')[0]
-  );
   const [errorMsg, setErrorMsg] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -109,21 +106,27 @@ export const GuestHome: React.FC<GuestHomeProps> = () => {
   const [selectedSportFilter, setSelectedSportFilter] = useState<string>('TODAS');
   const [showDirectLogin, setShowDirectLogin] = useState(false);
 
-  // Cálculo visual dinámico de la categoría según estatuto
-  const previewCalculation =
-    fechaNacimiento && fechaIngreso
-      ? calcularCategoriaEstatuto(fechaNacimiento, fechaIngreso)
-      : null;
+  // Fecha actual fija para alta de invitados
+  const hoyStr = new Date().toISOString().split('T')[0];
 
-  // ✅ Generar opciones de zonas igual que en SocioFormModal
+  // Cálculo visual dinámico de la categoría según estatuto usando la fecha actual
+  const previewCalculation = fechaNacimiento
+    ? calcularCategoriaEstatuto(fechaNacimiento, hoyStr)
+    : null;
+
+  // ✅ Garantizar siempre las 4 zonas (0 a 3), incluso si cobradores viene vacío para invitados
   const zonasOpciones = [
     { id: 0, label: 'Zona 0 - Sede Central (Club)' },
-    ...cobradores.map((c) => {
-      const zNum = Number(c.zonaAsignada ?? (c as any).zona ?? 0);
-      const nomCob = c.nombreCompleto || `${c.nombre || ''} ${c.apellido || ''}`.trim();
+    ...[1, 2, 3].map((zNum) => {
+      const cob = cobradores.find(
+        (c) => Number(c.zonaAsignada ?? (c as any).zona) === zNum
+      );
+      const nomCob = cob
+        ? cob.nombreCompleto || `${cob.nombre || ''} ${cob.apellido || ''}`.trim()
+        : '';
       return {
         id: zNum,
-        label: `Zona ${zNum} - ${nomCob}`,
+        label: nomCob ? `Zona ${zNum} - ${nomCob}` : `Zona ${zNum}`,
       };
     }),
   ];
@@ -139,13 +142,7 @@ export const GuestHome: React.FC<GuestHomeProps> = () => {
     e.preventDefault();
     setErrorMsg('');
 
-    if (
-      !nombre.trim() ||
-      !apellido.trim() ||
-      !dni.trim() ||
-      !fechaNacimiento ||
-      !fechaIngreso
-    ) {
+    if (!nombre.trim() || !apellido.trim() || !dni.trim() || !fechaNacimiento) {
       setErrorMsg('Por favor complete todos los campos obligatorios.');
       return;
     }
@@ -153,7 +150,9 @@ export const GuestHome: React.FC<GuestHomeProps> = () => {
     const nombreTrim = nombre.trim();
     const apellidoTrim = apellido.trim();
     const nombreCompleto = `${nombreTrim} ${apellidoTrim}`.trim();
-    const categoriaCalculada: SocioCategoria = previewCalculation?.categoria || 'ACTIVO';
+    const fechaAltaActual = new Date().toISOString().split('T')[0];
+    const categoriaCalculada: SocioCategoria =
+      calcularCategoriaEstatuto(fechaNacimiento, fechaAltaActual)?.categoria || 'ACTIVO';
 
     setIsSubmitting(true);
     try {
@@ -168,8 +167,8 @@ export const GuestHome: React.FC<GuestHomeProps> = () => {
         localidad: localidad.trim(),
         zonaCobro,
         fechaNacimiento,
-        fechaAlta: fechaIngreso,
-        fechaIngreso,
+        fechaAlta: fechaAltaActual,
+        fechaIngreso: fechaAltaActual,
         categoria: categoriaCalculada,
         estado: 'PENDIENTE',
         esTitularFamilia: false,
@@ -195,7 +194,6 @@ export const GuestHome: React.FC<GuestHomeProps> = () => {
       setLocalidad('');
       setZonaCobro(1);
       setFechaNacimiento('1998-05-15');
-      setFechaIngreso(new Date().toISOString().split('T')[0]);
     } catch (error) {
       setErrorMsg('Ocurrió un error al guardar los datos del socio en la base de datos.');
       showToast('error', 'Error de guardado', 'No se pudo persistir el socio en el servidor.');
@@ -295,28 +293,6 @@ export const GuestHome: React.FC<GuestHomeProps> = () => {
                 <Trophy className="w-4 h-4 text-amber-400" />
                 <span>Ver Deportes & Horarios</span>
               </a>
-
-              <button
-                onClick={() => setShowDirectLogin(true)}
-                className="px-5 py-3.5 rounded-lg bg-slate-900/80 hover:bg-slate-900 text-slate-200 hover:text-white font-medium text-xs sm:text-sm border border-slate-700 transition-all flex items-center space-x-2 cursor-pointer"
-                title={
-                  isLoggedIn
-                    ? `Usuario conectado: ${currentUser?.nombreCompleto} (${currentUser?.role})`
-                    : 'Acceder con usuarios de la BD'
-                }
-              >
-                {isLoggedIn ? (
-                  <>
-                    <UserCheck className="w-4 h-4 text-emerald-400" />
-                    <span>Conectado: {currentUser?.nombreCompleto?.split(' ')[0]}</span>
-                  </>
-                ) : (
-                  <>
-                    <LogIn className="w-4 h-4 text-blue-400" />
-                    <span>Acceso al Sistema BD</span>
-                  </>
-                )}
-              </button>
             </div>
 
             {/* Métrica rápida */}
@@ -427,10 +403,11 @@ export const GuestHome: React.FC<GuestHomeProps> = () => {
       </section>
 
       {/* 3. CATEGORÍAS Y VALORES DE CUOTA SOCIAL */}
-      <section
-        id="aranceles"
-        className="relative overflow-hidden text-white p-8 sm:p-12 rounded-3xl shadow-2xl border border-slate-700/60"
-      >
+      {!['ADMIN', 'INSTRUCTOR', 'COBRADOR'].includes(currentUser?.role || '') && (
+        <section
+          id="aranceles"
+          className="relative overflow-hidden text-white p-8 sm:p-12 rounded-3xl shadow-2xl border border-slate-700/60"
+        >
         <div className="absolute inset-0 z-0 pointer-events-none">
           <img
             src={clubArancelesBg}
@@ -607,6 +584,7 @@ export const GuestHome: React.FC<GuestHomeProps> = () => {
           </div>
         </div>
       </section>
+      )}
 
       {/* 4. DISCIPLINAS DEPORTIVAS */}
       <section id="disciplinas" className="space-y-6">
@@ -894,7 +872,7 @@ export const GuestHome: React.FC<GuestHomeProps> = () => {
                   </select>
                 </div>
 
-                <div>
+                <div className="sm:col-span-2">
                   <label className="block text-[11px] font-semibold text-slate-700 mb-1">
                     Fecha de Nacimiento *
                   </label>
@@ -907,22 +885,6 @@ export const GuestHome: React.FC<GuestHomeProps> = () => {
                   />
                   <p className="text-[10px] text-slate-500 mt-0.5">
                     Cadete: &lt; 18 años | Activo: &ge; 18 años
-                  </p>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                    Fecha de Ingreso / Alta al Club *
-                  </label>
-                  <input
-                    type="date"
-                    required
-                    value={fechaIngreso}
-                    onChange={(e) => setFechaIngreso(e.target.value)}
-                    className="w-full px-3 py-2 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none"
-                  />
-                  <p className="text-[10px] text-slate-500 mt-0.5">
-                    Vitalicio: &ge; 30 años de antigüedad
                   </p>
                 </div>
 

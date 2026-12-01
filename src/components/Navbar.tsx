@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Home,
   Users,
@@ -59,12 +59,35 @@ export const Navbar: React.FC<NavbarProps> = () => {
 
   const [showUserMenu, setShowUserMenu] = useState(false);
 
+  // Referencia al contenedor de pestañas para desplazamiento horizontal con rueda del ratón
+  const navScrollRef = useRef<HTMLDivElement>(null);
+
   // Estados para la pantalla/modal de Inicio de Sesión
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loginError, setLoginError] = useState('');
   const [isSubmittingLogin, setIsSubmittingLogin] = useState(false);
+
+  // Permitir desplazamiento horizontal (izquierda/derecha) con la rueda del ratón encima del navbar
+  useEffect(() => {
+    const navContainer = navScrollRef.current;
+    if (!navContainer) return;
+
+    const handleWheel = (e: WheelEvent) => {
+      if (e.deltaY !== 0) {
+        if (navContainer.scrollWidth > navContainer.clientWidth) {
+          e.preventDefault();
+          navContainer.scrollLeft += e.deltaY;
+        }
+      }
+    };
+
+    navContainer.addEventListener('wheel', handleWheel, { passive: false });
+    return () => {
+      navContainer.removeEventListener('wheel', handleWheel);
+    };
+  }, []);
 
   // Sincronizar cuando otro componente (como ActividadesShowcase) abre el modal
   useEffect(() => {
@@ -77,8 +100,15 @@ export const Navbar: React.FC<NavbarProps> = () => {
     }
   }, [isLoginModalOpen, loginModalEmail]);
 
-  // Rol del usuario con fallback seguro si no hay sesión cargada todavía
-  const currentRole: ExtendedUserRole = (currentUser?.role as ExtendedUserRole) || 'PUBLICO';
+  // Rol del usuario normalizado en mayúsculas con fallback seguro
+  const rawRole = currentUser?.role ? String(currentUser.role).trim().toUpperCase() : 'PUBLICO';
+  const currentRole: ExtendedUserRole = (
+    ['ADMIN', 'COBRADOR', 'INSTRUCTOR', 'SOCIO', 'PUBLICO'].includes(rawRole)
+      ? rawRole
+      : 'PUBLICO'
+  ) as ExtendedUserRole;
+
+  const isAdmin = currentRole === 'ADMIN';
 
   // Socio asociado si el usuario en sesión es un socio registrado en la BD
   const socioActual = currentUser?.socioId
@@ -110,7 +140,7 @@ export const Navbar: React.FC<NavbarProps> = () => {
   }[] = [
     { id: 'inicio', label: 'Inicio / Club', icon: Home, roles: ['ADMIN', 'COBRADOR', 'INSTRUCTOR', 'SOCIO', 'PUBLICO'] },
     { id: 'dashboard', label: 'Tablero', icon: LayoutDashboard, roles: ['ADMIN'] },
-    { id: 'usuarios', label: 'Usuarios', icon: ShieldCheck, roles: ['ADMIN'] }, // ✅ Solo visible para ADMIN
+    { id: 'usuarios', label: 'Usuarios', icon: ShieldCheck, roles: ['ADMIN'] },
     { id: 'socios', label: 'Padrón Socios', icon: Users, roles: ['ADMIN'] },
     { id: 'cobradores', label: 'Cobradores', icon: MapPin, roles: ['ADMIN'] },
     { id: 'instructores', label: 'Instructores', icon: Award, roles: ['ADMIN'] },
@@ -119,8 +149,20 @@ export const Navbar: React.FC<NavbarProps> = () => {
     { id: 'asistencia', label: 'Asistencia', icon: ClipboardCheck, roles: ['ADMIN', 'INSTRUCTOR'] },
     { id: 'cobranza', label: 'Cobranza & Zonas', icon: Receipt, roles: ['ADMIN', 'COBRADOR'] },
     { id: 'rendicion', label: 'Rendición (10%)', icon: FileSpreadsheet, roles: ['ADMIN', 'COBRADOR'], badge: rendicionesPendientes },
-    { id: 'morosidad', label: 'Morosidad', icon: AlertOctagon, roles: ['ADMIN'], badge: morososCount },
-    { id: 'portal_socio', label: 'Mi Portal Socio', icon: UserCheck, roles: ['SOCIO', 'ADMIN'] },
+    // Panel de Morosidad visible únicamente cuando el usuario es Administrador
+    ...(isAdmin
+      ? [
+          {
+            id: 'morosidad' as ActiveTab,
+            label: 'Morosidad',
+            icon: AlertOctagon,
+            roles: ['ADMIN'] as ExtendedUserRole[],
+            badge: morososCount,
+          },
+        ]
+      : []),
+    // Acceso exclusivo para el rol SOCIO (el ADMIN no puede acceder)
+    { id: 'portal_socio', label: 'Mi Portal Socio', icon: UserCheck, roles: ['SOCIO'] },
   ];
 
   const visibleNavItems = navItems.filter((item) => item.roles.includes(currentRole));
@@ -142,10 +184,10 @@ export const Navbar: React.FC<NavbarProps> = () => {
     }
   };
 
-  // Evitar que un rol permanezca en una pestaña no autorizada (ej. Cobrador en Casilleros o no-ADMIN en Usuarios)
+  // Evitar que un rol permanezca en una pestaña no autorizada
   useEffect(() => {
     const activeNavItem = navItems.find((item) => item.id === activeTab);
-    if (activeNavItem && !activeNavItem.roles.includes(currentRole)) {
+    if (!activeNavItem || !activeNavItem.roles.includes(currentRole)) {
       setActiveTab(getDefaultTabForRole(currentRole));
     }
   }, [activeTab, currentRole]);
@@ -178,7 +220,7 @@ export const Navbar: React.FC<NavbarProps> = () => {
         setLoginPassword('');
         const savedUserStr = localStorage.getItem('el_globo_current_user');
         const savedUser = savedUserStr ? JSON.parse(savedUserStr) : null;
-        const nextRole = (savedUser?.role as ExtendedUserRole) || 'ADMIN';
+        const nextRole = ((savedUser?.role ? String(savedUser.role).toUpperCase() : 'ADMIN') as ExtendedUserRole);
         setActiveTab(getDefaultTabForRole(nextRole));
         showToast(
           'success',
@@ -333,10 +375,14 @@ export const Navbar: React.FC<NavbarProps> = () => {
           </div>
         </div>
 
-        {/* Barra de Navegación por Módulos */}
+        {/* Barra de Navegación por Módulos con desplazamiento horizontal con rueda del ratón */}
         <nav className="bg-[#142847] border-t border-blue-900/50">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-            <div className="flex space-x-1 overflow-x-auto py-1 scrollbar-none">
+            <div
+              ref={navScrollRef}
+              className="flex space-x-1 overflow-x-auto py-1 scrollbar-none select-none"
+              title="Usa la rueda del ratón para desplazarte horizontalmente"
+            >
               {visibleNavItems.map((item) => {
                 const Icon = item.icon;
                 const isActive = activeTab === item.id;
