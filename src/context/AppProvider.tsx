@@ -260,21 +260,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         });
         setLockers(enrichedLockers);
       }
-      // 1. Normalizar instructores
+      // 1. Normalizar instructores preservando nombre, apellido y nombreCompleto
       let normalizedInstructores: Instructor[] = [];
       if (instructoresRes.status === 'fulfilled') {
         const val = instructoresRes.value;
         const list = Array.isArray(val) ? val : [];
         normalizedInstructores = list.map((inst: any) => ({
           ...inst,
-          nombre:
-            `${inst.nombre || ''}`.trim() ||
+          nombre: (inst.nombre || '').trim(),
+          apellido: (inst.apellido || '').trim(),
+          nombreCompleto:
+            inst.nombreCompleto ||
+            `${inst.nombre || ''} ${inst.apellido || ''}`.trim() ||
             `Instructor ${inst.id}`,
         }));
         setInstructores(normalizedInstructores);
       }
 
-      // 2. Normalizar actividades vinculando el nombre del instructor
+      // 2. Normalizar actividades vinculando instructorId e instructorNombre
       if (actividadesRes.status === 'fulfilled') {
         const val = actividadesRes.value;
         const list = Array.isArray(val) ? val : [];
@@ -299,8 +302,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             insFromRelation.length
           );
 
+          const instId =
+            a.instructor && typeof a.instructor === 'object'
+              ? a.instructor.id
+              : a.instructorId ?? null;
+          const instObj =
+            (a.instructor && typeof a.instructor === 'object' ? a.instructor : null) ||
+            normalizedInstructores.find((i) => String(i.id) === String(instId)) ||
+            null;
+          const instructorNombre =
+            a.instructorNombre ||
+            instObj?.nombreCompleto ||
+            (instObj ? `${instObj.nombre || ''} ${instObj.apellido || ''}`.trim() : undefined);
+
           return {
             ...a,
+            instructorId: instId,
+            instructor: instObj || a.instructor,
+            instructorNombre,
             cupoOcupado: totalInscriptos,
             inscripciones: insFromEndpoint.length > 0 ? insFromEndpoint : a.inscripciones,
           };
@@ -721,49 +740,77 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   // 5. ACTIVIDADES E INSCRIPCIONES
-  const sanitizeActividadPayload = (actividad: any) => {
+  const sanitizeActividadPayload = (actividad: any, isUpdate = false) => {
     const payload: any = {};
     if (actividad.nombre !== undefined) payload.nombre = String(actividad.nombre).trim();
-    if (actividad.descripcion !== undefined && String(actividad.descripcion).trim() !== '') {
-      payload.descripcion = String(actividad.descripcion).trim();
+
+    if ('descripcion' in actividad && actividad.descripcion !== undefined) {
+      const desc = actividad.descripcion === null ? '' : String(actividad.descripcion).trim();
+      if (desc) payload.descripcion = desc;
+      else if (isUpdate) payload.descripcion = null;
     }
+
     if (actividad.arancel !== undefined) {
       payload.arancel = Number(actividad.arancel);
     } else if (actividad.costoMensual !== undefined) {
       payload.arancel = Number(actividad.costoMensual);
     }
+
     if (actividad.turno !== undefined) payload.turno = actividad.turno;
-    if (actividad.diasSemana !== undefined) {
-      const diasVal = Array.isArray(actividad.diasSemana)
-        ? actividad.diasSemana.join(', ')
-        : String(actividad.diasSemana).trim();
+
+    if ('diasSemana' in actividad && actividad.diasSemana !== undefined) {
+      const diasVal =
+        actividad.diasSemana === null
+          ? ''
+          : Array.isArray(actividad.diasSemana)
+          ? actividad.diasSemana.join(', ')
+          : String(actividad.diasSemana).trim();
       if (diasVal) payload.diasSemana = diasVal;
-    } else if (actividad.dias !== undefined) {
-      const diasVal = Array.isArray(actividad.dias)
-        ? actividad.dias.join(', ')
-        : String(actividad.dias).trim();
+      else if (isUpdate) payload.diasSemana = null;
+    } else if ('dias' in actividad && actividad.dias !== undefined) {
+      const diasVal =
+        actividad.dias === null
+          ? ''
+          : Array.isArray(actividad.dias)
+          ? actividad.dias.join(', ')
+          : String(actividad.dias).trim();
       if (diasVal) payload.diasSemana = diasVal;
+      else if (isUpdate) payload.diasSemana = null;
     }
-    if (actividad.horaInicio !== undefined && String(actividad.horaInicio).trim() !== '') {
-      payload.horaInicio = String(actividad.horaInicio).trim();
+
+    if ('horaInicio' in actividad && actividad.horaInicio !== undefined) {
+      const hIni = actividad.horaInicio === null ? '' : String(actividad.horaInicio).trim();
+      if (hIni) payload.horaInicio = hIni;
+      else if (isUpdate) payload.horaInicio = null;
     }
-    if (actividad.horaFin !== undefined && String(actividad.horaFin).trim() !== '') {
-      payload.horaFin = String(actividad.horaFin).trim();
+    if ('horaFin' in actividad && actividad.horaFin !== undefined) {
+      const hFin = actividad.horaFin === null ? '' : String(actividad.horaFin).trim();
+      if (hFin) payload.horaFin = hFin;
+      else if (isUpdate) payload.horaFin = null;
     }
-    if (actividad.cupoMaximo !== undefined && String(actividad.cupoMaximo).trim() !== '') {
-      const cupoNum = Number(actividad.cupoMaximo);
-      if (!isNaN(cupoNum) && cupoNum >= 1) payload.cupoMaximo = cupoNum;
+
+    if ('cupoMaximo' in actividad && actividad.cupoMaximo !== undefined) {
+      const rawCupo = actividad.cupoMaximo === null ? '' : String(actividad.cupoMaximo).trim();
+      const cupoNum = Number(rawCupo);
+      if (rawCupo !== '' && !isNaN(cupoNum) && cupoNum >= 1) payload.cupoMaximo = cupoNum;
+      else if (isUpdate) payload.cupoMaximo = null;
     }
-    if (actividad.instructorId !== undefined && actividad.instructorId !== '' && actividad.instructorId !== 'sin-asignar') {
-      const instId = Number(actividad.instructorId);
-      if (!isNaN(instId) && instId > 0) payload.instructorId = instId;
+
+    if ('instructorId' in actividad && actividad.instructorId !== undefined) {
+      const rawInst =
+        actividad.instructorId === null || actividad.instructorId === 'sin-asignar'
+          ? ''
+          : String(actividad.instructorId).trim();
+      const instId = Number(rawInst);
+      if (rawInst !== '' && !isNaN(instId) && instId > 0) payload.instructorId = instId;
+      else if (isUpdate) payload.instructorId = null;
     }
     return payload;
   };
 
   const agregarActividad = async (nuevaActividad: any): Promise<boolean> => {
     try {
-      const payload = sanitizeActividadPayload(nuevaActividad);
+      const payload = sanitizeActividadPayload(nuevaActividad, false);
       const data = await actividadesApi.create(payload);
       setActividades((prev) => [...prev, { ...nuevaActividad, ...data }]);
       showToast('success', 'Actividad agregada', `${payload.nombre} fue registrada en la base de datos.`);
@@ -776,17 +823,34 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const actualizarActividad = async (actividadActualizada: Actividad) => {
+  const actualizarActividad = async (
+    actividadActualizada: Omit<Partial<Actividad>, 'cupoMaximo' | 'instructorId'> & {
+      id: string | number;
+      cupoMaximo?: number | null;
+      instructorId?: number | null;
+    },
+  ): Promise<boolean> => {
     try {
-      const payload = sanitizeActividadPayload(actividadActualizada);
+      const payload = sanitizeActividadPayload(actividadActualizada, true);
       const res = await actividadesApi.update(actividadActualizada.id, payload);
       setActividades((prev) =>
-        prev.map((a) => (a.id === actividadActualizada.id ? { ...a, ...actividadActualizada, ...res } : a)),
+        prev.map((a) =>
+          String(a.id) === String(actividadActualizada.id)
+            ? { ...a, ...actividadActualizada, ...res }
+            : a,
+        ),
       );
-      showToast('success', 'Actividad actualizada');
+      showToast(
+        'success',
+        'Actividad actualizada',
+        `${payload.nombre || 'La disciplina'} fue actualizada en la base de datos.`,
+      );
+      await fetchAllData();
+      return true;
     } catch (error: any) {
       const msg = error.response?.data?.message || 'Error al actualizar actividad';
       showToast('error', 'Error al actualizar actividad', Array.isArray(msg) ? msg.join(', ') : msg);
+      return false;
     }
   };
 

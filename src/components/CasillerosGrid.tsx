@@ -302,10 +302,18 @@ export const CasillerosGrid: React.FC = () => {
     }
   };
 
-  // ✅ Liberar casillero: bloqueado para Cobrador y Socio (solo Admin)
+  // ✅ Liberar casillero: permitido para Admin y para el Socio titular del casillero
   const handleRelease = async (locker: LockerData) => {
-    if (isCobrador || isSocio) {
-      showToast('error', 'Acceso denegado', 'No tienes permisos para liberar casilleros.');
+    if (isCobrador) {
+      showToast('error', 'Acceso denegado', 'El rol Cobrador no tiene permisos para liberar casilleros.');
+      return;
+    }
+
+    const assignedId = getAssignedSocioId(locker, socios);
+    const esPropio = isSocio && currentSocioId !== null && assignedId === currentSocioId;
+
+    if (isSocio && !esPropio) {
+      showToast('error', 'Acceso denegado', 'Solo puedes liberar el casillero que tienes asignado.');
       return;
     }
 
@@ -327,7 +335,11 @@ export const CasillerosGrid: React.FC = () => {
         await refrescarDatos();
       }
 
-      showToast('success', 'Casillero liberado', `El casillero N° ${locker.numero} vuelve a estar disponible.`);
+      showToast(
+        'success',
+        'Casillero liberado',
+        `El casillero N° ${locker.numero} vuelve a estar disponible.`
+      );
       setSelectedLocker(null);
     } catch (error: any) {
       const msg = error.response?.data?.message || 'No se pudo liberar el casillero en el servidor.';
@@ -573,21 +585,18 @@ export const CasillerosGrid: React.FC = () => {
                         </p>
                       </div>
 
-                      {!isCobrador && !isSocio ? (
+                      {!isCobrador && (!isSocio || esPropio) ? (
                         <button
                           onClick={() => handleRelease(selectedLocker)}
                           disabled={isSubmitting}
                           className="w-full py-2 bg-red-600 hover:bg-red-700 disabled:bg-slate-300 text-white rounded font-bold text-xs transition-colors shadow-xs cursor-pointer"
                         >
-                          {isSubmitting ? 'Procesando...' : 'Liberar Casillero (Dar de Baja Asignación en BD)'}
+                          {isSubmitting
+                            ? 'Procesando...'
+                            : isSocio
+                            ? 'Liberar Mi Casillero'
+                            : 'Liberar Casillero (Dar de Baja Asignación en BD)'}
                         </button>
-                      ) : isSocio ? (
-                        <div className="p-2.5 bg-blue-50 border border-blue-200 text-blue-900 rounded text-[11px] flex items-center space-x-1.5">
-                          <Lock className="w-4 h-4 text-blue-600 shrink-0" />
-                          <span>
-                            Este casillero está asignado a tu cuenta. Para liberarlo o darlo de baja, debes solicitarlo en Secretaría.
-                          </span>
-                        </div>
                       ) : (
                         <div className="p-2.5 bg-amber-50 border border-amber-200 text-amber-800 rounded text-[11px] flex items-center space-x-1.5">
                           <Lock className="w-4 h-4 text-amber-600 shrink-0" />

@@ -13,6 +13,7 @@ import {
   UserMinus,
   Users,
   Plus,
+  Edit2,
   Trash2,
   AlertTriangle,
   X
@@ -26,6 +27,7 @@ export const ActividadesShowcase: React.FC = () => {
     instructores,
     socios,
     agregarActividad,
+    actualizarActividad,
     eliminarActividad,
     enrollSocioInActividad,
     unenrollSocioFromActividad,
@@ -64,10 +66,11 @@ export const ActividadesShowcase: React.FC = () => {
   const [socioToUnenroll, setSocioToUnenroll] = useState<{ id: string | number; nombre: string } | null>(null);
   const [actividadToManageInscriptos, setActividadToManageInscriptos] = useState<Actividad | null>(null);
 
-  // Estados para Alta y Baja de actividades (Exclusivo Admin)
-  const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  // Estados para Alta, Modificación y Baja de actividades (Exclusivo Admin)
+  const [isActividadModalOpen, setIsActividadModalOpen] = useState(false);
+  const [editingActividad, setEditingActividad] = useState<Actividad | null>(null);
   const [isSubmittingActividad, setIsSubmittingActividad] = useState(false);
-  const [nuevaActividadForm, setNuevaActividadForm] = useState({
+  const [actividadForm, setActividadForm] = useState({
     nombre: '',
     descripcion: '',
     arancel: '',
@@ -265,8 +268,8 @@ export const ActividadesShowcase: React.FC = () => {
     }
   };
 
-  const resetCreateForm = () => {
-    setNuevaActividadForm({
+  const resetActividadForm = () => {
+    setActividadForm({
       nombre: '',
       descripcion: '',
       arancel: '',
@@ -279,40 +282,80 @@ export const ActividadesShowcase: React.FC = () => {
     });
   };
 
-  const handleCreateActividadSubmit = async (e: React.FormEvent) => {
+  const openCreateActividadModal = () => {
+    setEditingActividad(null);
+    resetActividadForm();
+    setIsActividadModalOpen(true);
+  };
+
+  const openEditActividadModal = (act: Actividad) => {
+    const actAny = act as any;
+    const instId = actAny.instructor?.id ?? actAny.instructorId;
+    setEditingActividad(act);
+    setActividadForm({
+      nombre: act.nombre || '',
+      descripcion: act.descripcion || '',
+      arancel:
+        act.arancel !== undefined && act.arancel !== null
+          ? String(act.arancel)
+          : actAny.costoMensual !== undefined && actAny.costoMensual !== null
+          ? String(actAny.costoMensual)
+          : '',
+      turno: ((act.turno as any) || 'VESPERTINO') as 'MATUTINO' | 'VESPERTINO' | 'NOCTURNO',
+      diasSemana: act.diasSemana || '',
+      horaInicio: act.horaInicio ? String(act.horaInicio).slice(0, 5) : '',
+      horaFin: act.horaFin ? String(act.horaFin).slice(0, 5) : '',
+      cupoMaximo:
+        act.cupoMaximo !== undefined && act.cupoMaximo !== null ? String(act.cupoMaximo) : '',
+      instructorId: instId ? String(instId) : '',
+    });
+    setIsActividadModalOpen(true);
+  };
+
+  const handleActividadFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isSystemAdmin) {
-      showToast('error', 'Acceso denegado', 'Solo el Administrador puede dar de alta actividades deportivas.');
+      showToast(
+        'error',
+        'Acceso denegado',
+        'Solo el Administrador puede gestionar actividades deportivas.'
+      );
       return;
     }
 
-    const nombreTrim = nuevaActividadForm.nombre.trim();
-    const arancelNum = Number(nuevaActividadForm.arancel);
+    const nombreTrim = actividadForm.nombre.trim();
+    const arancelNum = Number(actividadForm.arancel);
     if (!nombreTrim) {
       showToast('error', 'Nombre requerido', 'Ingrese el nombre de la disciplina deportiva.');
       return;
     }
-    if (nuevaActividadForm.arancel === '' || isNaN(arancelNum) || arancelNum < 0) {
+    if (actividadForm.arancel === '' || isNaN(arancelNum) || arancelNum < 0) {
       showToast('error', 'Arancel inválido', 'Ingrese un arancel mensual válido (mayor o igual a 0).');
       return;
     }
 
     setIsSubmittingActividad(true);
     try {
-      const ok = await agregarActividad({
+      const payload = {
         nombre: nombreTrim,
-        descripcion: nuevaActividadForm.descripcion.trim() || undefined,
+        descripcion: actividadForm.descripcion.trim(),
         arancel: arancelNum,
-        turno: nuevaActividadForm.turno,
-        diasSemana: nuevaActividadForm.diasSemana.trim() || undefined,
-        horaInicio: nuevaActividadForm.horaInicio || undefined,
-        horaFin: nuevaActividadForm.horaFin || undefined,
-        cupoMaximo: nuevaActividadForm.cupoMaximo ? Number(nuevaActividadForm.cupoMaximo) : undefined,
-        instructorId: nuevaActividadForm.instructorId ? Number(nuevaActividadForm.instructorId) : undefined,
-      });
+        turno: actividadForm.turno,
+        diasSemana: actividadForm.diasSemana.trim(),
+        horaInicio: actividadForm.horaInicio || '',
+        horaFin: actividadForm.horaFin || '',
+        cupoMaximo: actividadForm.cupoMaximo ? Number(actividadForm.cupoMaximo) : null,
+        instructorId: actividadForm.instructorId ? Number(actividadForm.instructorId) : null,
+      };
+
+      const ok = editingActividad
+        ? await actualizarActividad({ id: editingActividad.id, ...payload })
+        : await agregarActividad(payload);
+
       if (ok) {
-        resetCreateForm();
-        setIsCreateModalOpen(false);
+        resetActividadForm();
+        setEditingActividad(null);
+        setIsActividadModalOpen(false);
       }
     } finally {
       setIsSubmittingActividad(false);
@@ -401,10 +444,7 @@ export const ActividadesShowcase: React.FC = () => {
           {isSystemAdmin && (
             <button
               type="button"
-              onClick={() => {
-                resetCreateForm();
-                setIsCreateModalOpen(true);
-              }}
+              onClick={openCreateActividadModal}
               className="px-3.5 py-1.5 bg-[#1A365D] hover:bg-[#2B6CB0] text-white rounded-lg text-xs font-bold transition-colors flex items-center space-x-1.5 shadow-xs cursor-pointer"
             >
               <Plus className="w-4 h-4" />
@@ -534,20 +574,31 @@ export const ActividadesShowcase: React.FC = () => {
                   <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-blue-100 text-blue-800">
                     {(act as any).categoria || act.turno || 'Deporte'}
                   </span>
-                  <div className="flex items-center space-x-2">
-                    <span className="font-mono text-sm font-black text-emerald-700">
+                  <div className="flex items-center space-x-1.5">
+                    <span className="font-mono text-sm font-black text-emerald-700 mr-1">
                       ${costoMensual.toLocaleString('es-AR')}/mes
                     </span>
                     {isSystemAdmin && (
-                      <button
-                        type="button"
-                        onClick={() => setActividadToDelete(act)}
-                        title={`Dar de baja ${act.nombre}`}
-                        aria-label={`Dar de baja ${act.nombre}`}
-                        className="p-1 text-red-500 hover:text-red-700 hover:bg-red-50 rounded transition-colors cursor-pointer"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => openEditActividadModal(act)}
+                          title={`Modificar ${act.nombre}`}
+                          aria-label={`Modificar ${act.nombre}`}
+                          className="p-1 text-blue-600 hover:text-blue-800 hover:bg-blue-50 rounded transition-colors cursor-pointer"
+                        >
+                          <Edit2 className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setActividadToDelete(act)}
+                          title={`Dar de baja ${act.nombre}`}
+                          aria-label={`Dar de baja ${act.nombre}`}
+                          className="p-1 text-red-500 hover:text-red-700 hover:bg-red-50 rounded transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </>
                     )}
                   </div>
                 </div>
@@ -1153,27 +1204,32 @@ export const ActividadesShowcase: React.FC = () => {
         </div>
       )}
 
-      {/* Modal de Alta de Actividad Deportiva (Exclusivo Admin) */}
-      {isCreateModalOpen && isSystemAdmin && (
+      {/* Modal de Alta / Modificación de Actividad Deportiva (Exclusivo Admin) */}
+      {isActividadModalOpen && isSystemAdmin && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 overflow-y-auto backdrop-blur-xs">
           <div className="relative w-full max-w-lg bg-white rounded-xl shadow-2xl overflow-hidden border border-slate-300 animate-in fade-in zoom-in-95">
             <div className="flex items-center justify-between px-6 py-3.5 bg-[#1A365D] text-white border-b-2 border-[#C53030]">
               <div className="flex items-center space-x-2">
                 <Trophy className="w-5 h-5 text-amber-400" />
                 <span className="font-bold text-sm tracking-wide uppercase">
-                  Alta de Actividad Deportiva (BD)
+                  {editingActividad
+                    ? 'Modificar Actividad Deportiva (BD)'
+                    : 'Alta de Actividad Deportiva (BD)'}
                 </span>
               </div>
               <button
                 type="button"
-                onClick={() => setIsCreateModalOpen(false)}
+                onClick={() => {
+                  setIsActividadModalOpen(false);
+                  setEditingActividad(null);
+                }}
                 className="p-1 text-white/80 hover:text-white rounded cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleCreateActividadSubmit} className="p-6 space-y-4 text-xs sm:text-sm text-slate-800">
+            <form onSubmit={handleActividadFormSubmit} className="p-6 space-y-4 text-xs sm:text-sm text-slate-800">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="sm:col-span-2">
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -1182,9 +1238,9 @@ export const ActividadesShowcase: React.FC = () => {
                   <input
                     type="text"
                     required
-                    value={nuevaActividadForm.nombre}
+                    value={actividadForm.nombre}
                     onChange={(e) =>
-                      setNuevaActividadForm((prev) => ({ ...prev, nombre: e.target.value }))
+                      setActividadForm((prev) => ({ ...prev, nombre: e.target.value }))
                     }
                     placeholder="Ej. Natación Competitiva"
                     className="w-full px-3 py-2 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none bg-white"
@@ -1197,9 +1253,9 @@ export const ActividadesShowcase: React.FC = () => {
                   </label>
                   <textarea
                     rows={2}
-                    value={nuevaActividadForm.descripcion}
+                    value={actividadForm.descripcion}
                     onChange={(e) =>
-                      setNuevaActividadForm((prev) => ({ ...prev, descripcion: e.target.value }))
+                      setActividadForm((prev) => ({ ...prev, descripcion: e.target.value }))
                     }
                     placeholder="Breve detalle de la actividad y nivel..."
                     className="w-full px-3 py-2 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none bg-white"
@@ -1215,9 +1271,9 @@ export const ActividadesShowcase: React.FC = () => {
                     required
                     min={0}
                     step="0.01"
-                    value={nuevaActividadForm.arancel}
+                    value={actividadForm.arancel}
                     onChange={(e) =>
-                      setNuevaActividadForm((prev) => ({ ...prev, arancel: e.target.value }))
+                      setActividadForm((prev) => ({ ...prev, arancel: e.target.value }))
                     }
                     placeholder="Ej. 12000"
                     className="w-full px-3 py-2 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none bg-white font-mono"
@@ -1230,9 +1286,9 @@ export const ActividadesShowcase: React.FC = () => {
                   </label>
                   <select
                     required
-                    value={nuevaActividadForm.turno}
+                    value={actividadForm.turno}
                     onChange={(e) =>
-                      setNuevaActividadForm((prev) => ({
+                      setActividadForm((prev) => ({
                         ...prev,
                         turno: e.target.value as 'MATUTINO' | 'VESPERTINO' | 'NOCTURNO',
                       }))
@@ -1251,9 +1307,9 @@ export const ActividadesShowcase: React.FC = () => {
                   </label>
                   <input
                     type="text"
-                    value={nuevaActividadForm.diasSemana}
+                    value={actividadForm.diasSemana}
                     onChange={(e) =>
-                      setNuevaActividadForm((prev) => ({ ...prev, diasSemana: e.target.value }))
+                      setActividadForm((prev) => ({ ...prev, diasSemana: e.target.value }))
                     }
                     placeholder="Ej. Lunes, Miércoles, Viernes"
                     className="w-full px-3 py-2 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none bg-white"
@@ -1267,9 +1323,9 @@ export const ActividadesShowcase: React.FC = () => {
                   <input
                     type="number"
                     min={1}
-                    value={nuevaActividadForm.cupoMaximo}
+                    value={actividadForm.cupoMaximo}
                     onChange={(e) =>
-                      setNuevaActividadForm((prev) => ({ ...prev, cupoMaximo: e.target.value }))
+                      setActividadForm((prev) => ({ ...prev, cupoMaximo: e.target.value }))
                     }
                     placeholder="Ej. 25"
                     className="w-full px-3 py-2 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none bg-white font-mono"
@@ -1282,9 +1338,9 @@ export const ActividadesShowcase: React.FC = () => {
                   </label>
                   <input
                     type="time"
-                    value={nuevaActividadForm.horaInicio}
+                    value={actividadForm.horaInicio}
                     onChange={(e) =>
-                      setNuevaActividadForm((prev) => ({ ...prev, horaInicio: e.target.value }))
+                      setActividadForm((prev) => ({ ...prev, horaInicio: e.target.value }))
                     }
                     className="w-full px-3 py-2 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none bg-white"
                   />
@@ -1296,9 +1352,9 @@ export const ActividadesShowcase: React.FC = () => {
                   </label>
                   <input
                     type="time"
-                    value={nuevaActividadForm.horaFin}
+                    value={actividadForm.horaFin}
                     onChange={(e) =>
-                      setNuevaActividadForm((prev) => ({ ...prev, horaFin: e.target.value }))
+                      setActividadForm((prev) => ({ ...prev, horaFin: e.target.value }))
                     }
                     className="w-full px-3 py-2 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none bg-white"
                   />
@@ -1309,9 +1365,9 @@ export const ActividadesShowcase: React.FC = () => {
                     Instructor a Cargo
                   </label>
                   <select
-                    value={nuevaActividadForm.instructorId}
+                    value={actividadForm.instructorId}
                     onChange={(e) =>
-                      setNuevaActividadForm((prev) => ({ ...prev, instructorId: e.target.value }))
+                      setActividadForm((prev) => ({ ...prev, instructorId: e.target.value }))
                     }
                     className="w-full px-3 py-2 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none bg-white"
                   >
@@ -1334,7 +1390,10 @@ export const ActividadesShowcase: React.FC = () => {
               <div className="pt-2 flex justify-end space-x-2 border-t border-slate-100">
                 <button
                   type="button"
-                  onClick={() => setIsCreateModalOpen(false)}
+                  onClick={() => {
+                    setIsActividadModalOpen(false);
+                    setEditingActividad(null);
+                  }}
                   className="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-lg text-xs font-semibold cursor-pointer"
                 >
                   Cancelar
@@ -1344,7 +1403,11 @@ export const ActividadesShowcase: React.FC = () => {
                   disabled={isSubmittingActividad}
                   className="px-4 py-2 bg-[#1A365D] hover:bg-[#2B6CB0] disabled:bg-slate-300 text-white rounded-lg text-xs font-bold transition-colors shadow-xs cursor-pointer"
                 >
-                  {isSubmittingActividad ? 'Guardando...' : 'Crear Actividad en BD'}
+                  {isSubmittingActividad
+                    ? 'Guardando...'
+                    : editingActividad
+                    ? 'Guardar Cambios en BD'
+                    : 'Crear Actividad en BD'}
                 </button>
               </div>
             </form>

@@ -177,7 +177,13 @@ export interface AppContextType {
   // Actividades CRUD e Inscripciones
   actividades: Actividad[];
   agregarActividad: (actividad: any) => Promise<boolean>;
-  actualizarActividad: (actividad: Actividad) => Promise<void>;
+  actualizarActividad: (
+    actividad: Omit<Partial<Actividad>, 'cupoMaximo' | 'instructorId'> & {
+      id: string | number;
+      cupoMaximo?: number | null;
+      instructorId?: number | null;
+    },
+  ) => Promise<boolean>;
   eliminarActividad: (id: string | number) => Promise<boolean>;
   enrollSocioInActividad: (socioId: string, actividadId: string) => Promise<boolean>; // ✅ Agregado
   unenrollSocioFromActividad: (socioId: string, actividadId: string) => Promise<boolean>; // ✅ Agregado
