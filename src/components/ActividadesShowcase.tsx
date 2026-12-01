@@ -12,6 +12,9 @@ import {
   UserCheck,
   UserMinus,
   Users,
+  Plus,
+  Trash2,
+  AlertTriangle,
   X
 } from 'lucide-react';
 import { Actividad } from '../context/AppContext';
@@ -22,6 +25,8 @@ export const ActividadesShowcase: React.FC = () => {
     actividades,
     instructores,
     socios,
+    agregarActividad,
+    eliminarActividad,
     enrollSocioInActividad,
     unenrollSocioFromActividad,
     currentUser,
@@ -42,7 +47,7 @@ export const ActividadesShowcase: React.FC = () => {
       const found = instructores.find((i) => String(i.id) === String(act.instructorId));
       if (found) {
         return (
-          found.nombreCompleto ||
+          (found as any).nombreCompleto ||
           `${(found as any).nombre || ''} ${(found as any).apellido || ''}`.trim()
         );
       }
@@ -58,6 +63,23 @@ export const ActividadesShowcase: React.FC = () => {
   const [actividadToUnenroll, setActividadToUnenroll] = useState<Actividad | null>(null);
   const [socioToUnenroll, setSocioToUnenroll] = useState<{ id: string | number; nombre: string } | null>(null);
   const [actividadToManageInscriptos, setActividadToManageInscriptos] = useState<Actividad | null>(null);
+
+  // Estados para Alta y Baja de actividades (Exclusivo Admin)
+  const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const [isSubmittingActividad, setIsSubmittingActividad] = useState(false);
+  const [nuevaActividadForm, setNuevaActividadForm] = useState({
+    nombre: '',
+    descripcion: '',
+    arancel: '',
+    turno: 'VESPERTINO' as 'MATUTINO' | 'VESPERTINO' | 'NOCTURNO',
+    diasSemana: '',
+    horaInicio: '',
+    horaFin: '',
+    cupoMaximo: '',
+    instructorId: '',
+  });
+  const [actividadToDelete, setActividadToDelete] = useState<Actividad | null>(null);
+  const [isDeletingActividad, setIsDeletingActividad] = useState(false);
 
   const isGuest = currentUser?.role === 'PUBLICO';
   const isSocio = currentUser?.role === 'SOCIO';
@@ -243,6 +265,78 @@ export const ActividadesShowcase: React.FC = () => {
     }
   };
 
+  const resetCreateForm = () => {
+    setNuevaActividadForm({
+      nombre: '',
+      descripcion: '',
+      arancel: '',
+      turno: 'VESPERTINO',
+      diasSemana: '',
+      horaInicio: '',
+      horaFin: '',
+      cupoMaximo: '',
+      instructorId: '',
+    });
+  };
+
+  const handleCreateActividadSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isSystemAdmin) {
+      showToast('error', 'Acceso denegado', 'Solo el Administrador puede dar de alta actividades deportivas.');
+      return;
+    }
+
+    const nombreTrim = nuevaActividadForm.nombre.trim();
+    const arancelNum = Number(nuevaActividadForm.arancel);
+    if (!nombreTrim) {
+      showToast('error', 'Nombre requerido', 'Ingrese el nombre de la disciplina deportiva.');
+      return;
+    }
+    if (nuevaActividadForm.arancel === '' || isNaN(arancelNum) || arancelNum < 0) {
+      showToast('error', 'Arancel inválido', 'Ingrese un arancel mensual válido (mayor o igual a 0).');
+      return;
+    }
+
+    setIsSubmittingActividad(true);
+    try {
+      const ok = await agregarActividad({
+        nombre: nombreTrim,
+        descripcion: nuevaActividadForm.descripcion.trim() || undefined,
+        arancel: arancelNum,
+        turno: nuevaActividadForm.turno,
+        diasSemana: nuevaActividadForm.diasSemana.trim() || undefined,
+        horaInicio: nuevaActividadForm.horaInicio || undefined,
+        horaFin: nuevaActividadForm.horaFin || undefined,
+        cupoMaximo: nuevaActividadForm.cupoMaximo ? Number(nuevaActividadForm.cupoMaximo) : undefined,
+        instructorId: nuevaActividadForm.instructorId ? Number(nuevaActividadForm.instructorId) : undefined,
+      });
+      if (ok) {
+        resetCreateForm();
+        setIsCreateModalOpen(false);
+      }
+    } finally {
+      setIsSubmittingActividad(false);
+    }
+  };
+
+  const handleDeleteActividadConfirm = async () => {
+    if (!actividadToDelete) return;
+    if (!isSystemAdmin) {
+      showToast('error', 'Acceso denegado', 'Solo el Administrador puede dar de baja actividades deportivas.');
+      return;
+    }
+
+    setIsDeletingActividad(true);
+    try {
+      const ok = await eliminarActividad(actividadToDelete.id);
+      if (ok) {
+        setActividadToDelete(null);
+      }
+    } finally {
+      setIsDeletingActividad(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Header Banner */}
@@ -303,6 +397,20 @@ export const ActividadesShowcase: React.FC = () => {
               </option>
             ))}
           </select>
+
+          {isSystemAdmin && (
+            <button
+              type="button"
+              onClick={() => {
+                resetCreateForm();
+                setIsCreateModalOpen(true);
+              }}
+              className="px-3.5 py-1.5 bg-[#1A365D] hover:bg-[#2B6CB0] text-white rounded-lg text-xs font-bold transition-colors flex items-center space-x-1.5 shadow-xs cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Nueva Actividad</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -422,13 +530,26 @@ export const ActividadesShowcase: React.FC = () => {
               }`}
             >
               <div>
-                <div className="flex justify-between items-start mb-2">
+                <div className="flex justify-between items-start mb-2 gap-2">
                   <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-blue-100 text-blue-800">
                     {(act as any).categoria || act.turno || 'Deporte'}
                   </span>
-                  <span className="font-mono text-sm font-black text-emerald-700">
-                    ${costoMensual.toLocaleString('es-AR')}/mes
-                  </span>
+                  <div className="flex items-center space-x-2">
+                    <span className="font-mono text-sm font-black text-emerald-700">
+                      ${costoMensual.toLocaleString('es-AR')}/mes
+                    </span>
+                    {isSystemAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => setActividadToDelete(act)}
+                        title={`Dar de baja ${act.nombre}`}
+                        aria-label={`Dar de baja ${act.nombre}`}
+                        className="p-1 text-red-500 hover:text-red-700 hover:bg-red-50 rounded transition-colors cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 <h3 className="text-base font-bold text-slate-900 leading-snug mb-1">
@@ -1025,6 +1146,254 @@ export const ActividadesShowcase: React.FC = () => {
                   className="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-lg text-xs font-semibold cursor-pointer"
                 >
                   Cerrar
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal de Alta de Actividad Deportiva (Exclusivo Admin) */}
+      {isCreateModalOpen && isSystemAdmin && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 overflow-y-auto backdrop-blur-xs">
+          <div className="relative w-full max-w-lg bg-white rounded-xl shadow-2xl overflow-hidden border border-slate-300 animate-in fade-in zoom-in-95">
+            <div className="flex items-center justify-between px-6 py-3.5 bg-[#1A365D] text-white border-b-2 border-[#C53030]">
+              <div className="flex items-center space-x-2">
+                <Trophy className="w-5 h-5 text-amber-400" />
+                <span className="font-bold text-sm tracking-wide uppercase">
+                  Alta de Actividad Deportiva (BD)
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsCreateModalOpen(false)}
+                className="p-1 text-white/80 hover:text-white rounded cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleCreateActividadSubmit} className="p-6 space-y-4 text-xs sm:text-sm text-slate-800">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Nombre de la Disciplina *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={nuevaActividadForm.nombre}
+                    onChange={(e) =>
+                      setNuevaActividadForm((prev) => ({ ...prev, nombre: e.target.value }))
+                    }
+                    placeholder="Ej. Natación Competitiva"
+                    className="w-full px-3 py-2 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none bg-white"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Descripción
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={nuevaActividadForm.descripcion}
+                    onChange={(e) =>
+                      setNuevaActividadForm((prev) => ({ ...prev, descripcion: e.target.value }))
+                    }
+                    placeholder="Breve detalle de la actividad y nivel..."
+                    className="w-full px-3 py-2 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none bg-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Arancel Mensual ($) *
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    min={0}
+                    step="0.01"
+                    value={nuevaActividadForm.arancel}
+                    onChange={(e) =>
+                      setNuevaActividadForm((prev) => ({ ...prev, arancel: e.target.value }))
+                    }
+                    placeholder="Ej. 12000"
+                    className="w-full px-3 py-2 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none bg-white font-mono"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Turno *
+                  </label>
+                  <select
+                    required
+                    value={nuevaActividadForm.turno}
+                    onChange={(e) =>
+                      setNuevaActividadForm((prev) => ({
+                        ...prev,
+                        turno: e.target.value as 'MATUTINO' | 'VESPERTINO' | 'NOCTURNO',
+                      }))
+                    }
+                    className="w-full px-3 py-2 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none bg-white"
+                  >
+                    <option value="MATUTINO">MATUTINO</option>
+                    <option value="VESPERTINO">VESPERTINO</option>
+                    <option value="NOCTURNO">NOCTURNO</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Días de Cursado
+                  </label>
+                  <input
+                    type="text"
+                    value={nuevaActividadForm.diasSemana}
+                    onChange={(e) =>
+                      setNuevaActividadForm((prev) => ({ ...prev, diasSemana: e.target.value }))
+                    }
+                    placeholder="Ej. Lunes, Miércoles, Viernes"
+                    className="w-full px-3 py-2 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none bg-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Cupo Máximo
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={nuevaActividadForm.cupoMaximo}
+                    onChange={(e) =>
+                      setNuevaActividadForm((prev) => ({ ...prev, cupoMaximo: e.target.value }))
+                    }
+                    placeholder="Ej. 25"
+                    className="w-full px-3 py-2 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none bg-white font-mono"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Hora Inicio
+                  </label>
+                  <input
+                    type="time"
+                    value={nuevaActividadForm.horaInicio}
+                    onChange={(e) =>
+                      setNuevaActividadForm((prev) => ({ ...prev, horaInicio: e.target.value }))
+                    }
+                    className="w-full px-3 py-2 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none bg-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Hora Fin
+                  </label>
+                  <input
+                    type="time"
+                    value={nuevaActividadForm.horaFin}
+                    onChange={(e) =>
+                      setNuevaActividadForm((prev) => ({ ...prev, horaFin: e.target.value }))
+                    }
+                    className="w-full px-3 py-2 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none bg-white"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Instructor a Cargo
+                  </label>
+                  <select
+                    value={nuevaActividadForm.instructorId}
+                    onChange={(e) =>
+                      setNuevaActividadForm((prev) => ({ ...prev, instructorId: e.target.value }))
+                    }
+                    className="w-full px-3 py-2 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-blue-500 focus:outline-none bg-white"
+                  >
+                    <option value="">-- Sin asignar --</option>
+                    {instructores.map((inst) => {
+                      const nombreInst =
+                        `${(inst as any).nombre || ''} ${(inst as any).apellido || ''}`.trim() ||
+                        inst.email ||
+                        `Instructor #${inst.id}`;
+                      return (
+                        <option key={inst.id} value={String(inst.id)}>
+                          {nombreInst}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+              </div>
+
+              <div className="pt-2 flex justify-end space-x-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setIsCreateModalOpen(false)}
+                  className="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-lg text-xs font-semibold cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmittingActividad}
+                  className="px-4 py-2 bg-[#1A365D] hover:bg-[#2B6CB0] disabled:bg-slate-300 text-white rounded-lg text-xs font-bold transition-colors shadow-xs cursor-pointer"
+                >
+                  {isSubmittingActividad ? 'Guardando...' : 'Crear Actividad en BD'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal de Confirmación de Baja de Actividad (Exclusivo Admin) */}
+      {actividadToDelete && isSystemAdmin && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
+          <div className="relative w-full max-w-md bg-white rounded-xl shadow-2xl overflow-hidden border border-slate-300 animate-in fade-in zoom-in-95">
+            <div className="px-5 py-3.5 bg-[#1A365D] text-white font-bold text-sm border-b-2 border-[#C53030] flex justify-between items-center">
+              <div className="flex items-center space-x-2">
+                <AlertTriangle className="w-4 h-4 text-red-400" />
+                <span>DAR DE BAJA ACTIVIDAD DEPORTIVA</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActividadToDelete(null)}
+                className="text-white/80 hover:text-white cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-3 text-xs text-slate-700">
+              <p className="text-slate-800 font-medium">
+                ¿Confirmas que deseas dar de baja la disciplina{' '}
+                <strong>{actividadToDelete.nombre}</strong>?
+              </p>
+              <p className="text-[11px] text-slate-500 leading-relaxed">
+                La actividad dejará de mostrarse como disponible en la vitrina de deportes y se desactivará en la base de datos.
+              </p>
+
+              <div className="pt-2 flex justify-end space-x-2">
+                <button
+                  type="button"
+                  onClick={() => setActividadToDelete(null)}
+                  className="px-3.5 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-lg font-semibold text-xs transition-colors cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={isDeletingActividad}
+                  onClick={handleDeleteActividadConfirm}
+                  className="px-3.5 py-2 bg-red-600 hover:bg-red-700 disabled:bg-slate-300 text-white rounded-lg font-bold text-xs transition-colors shadow-xs cursor-pointer"
+                >
+                  {isDeletingActividad ? 'Dando de baja...' : 'Confirmar Baja en BD'}
                 </button>
               </div>
             </div>

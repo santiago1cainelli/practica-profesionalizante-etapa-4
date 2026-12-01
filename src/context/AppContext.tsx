@@ -176,9 +176,9 @@ export interface AppContextType {
 
   // Actividades CRUD e Inscripciones
   actividades: Actividad[];
-  agregarActividad: (actividad: any) => Promise<void>;
+  agregarActividad: (actividad: any) => Promise<boolean>;
   actualizarActividad: (actividad: Actividad) => Promise<void>;
-  eliminarActividad: (id: string | number) => Promise<void>;
+  eliminarActividad: (id: string | number) => Promise<boolean>;
   enrollSocioInActividad: (socioId: string, actividadId: string) => Promise<boolean>; // ✅ Agregado
   unenrollSocioFromActividad: (socioId: string, actividadId: string) => Promise<boolean>; // ✅ Agregado
 

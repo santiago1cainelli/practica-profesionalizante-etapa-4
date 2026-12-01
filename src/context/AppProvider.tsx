@@ -723,8 +723,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // 5. ACTIVIDADES E INSCRIPCIONES
   const sanitizeActividadPayload = (actividad: any) => {
     const payload: any = {};
-    if (actividad.nombre !== undefined) payload.nombre = actividad.nombre;
-    if (actividad.descripcion !== undefined) payload.descripcion = actividad.descripcion;
+    if (actividad.nombre !== undefined) payload.nombre = String(actividad.nombre).trim();
+    if (actividad.descripcion !== undefined && String(actividad.descripcion).trim() !== '') {
+      payload.descripcion = String(actividad.descripcion).trim();
+    }
     if (actividad.arancel !== undefined) {
       payload.arancel = Number(actividad.arancel);
     } else if (actividad.costoMensual !== undefined) {
@@ -732,33 +734,45 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     if (actividad.turno !== undefined) payload.turno = actividad.turno;
     if (actividad.diasSemana !== undefined) {
-      payload.diasSemana = Array.isArray(actividad.diasSemana)
+      const diasVal = Array.isArray(actividad.diasSemana)
         ? actividad.diasSemana.join(', ')
-        : String(actividad.diasSemana);
+        : String(actividad.diasSemana).trim();
+      if (diasVal) payload.diasSemana = diasVal;
     } else if (actividad.dias !== undefined) {
-      payload.diasSemana = Array.isArray(actividad.dias)
+      const diasVal = Array.isArray(actividad.dias)
         ? actividad.dias.join(', ')
-        : String(actividad.dias);
+        : String(actividad.dias).trim();
+      if (diasVal) payload.diasSemana = diasVal;
     }
-    if (actividad.horaInicio !== undefined) payload.horaInicio = actividad.horaInicio;
-    if (actividad.horaFin !== undefined) payload.horaFin = actividad.horaFin;
-    if (actividad.cupoMaximo !== undefined) payload.cupoMaximo = Number(actividad.cupoMaximo);
-    if (actividad.instructorId !== undefined && actividad.instructorId !== 'sin-asignar') {
+    if (actividad.horaInicio !== undefined && String(actividad.horaInicio).trim() !== '') {
+      payload.horaInicio = String(actividad.horaInicio).trim();
+    }
+    if (actividad.horaFin !== undefined && String(actividad.horaFin).trim() !== '') {
+      payload.horaFin = String(actividad.horaFin).trim();
+    }
+    if (actividad.cupoMaximo !== undefined && String(actividad.cupoMaximo).trim() !== '') {
+      const cupoNum = Number(actividad.cupoMaximo);
+      if (!isNaN(cupoNum) && cupoNum >= 1) payload.cupoMaximo = cupoNum;
+    }
+    if (actividad.instructorId !== undefined && actividad.instructorId !== '' && actividad.instructorId !== 'sin-asignar') {
       const instId = Number(actividad.instructorId);
       if (!isNaN(instId) && instId > 0) payload.instructorId = instId;
     }
     return payload;
   };
 
-  const agregarActividad = async (nuevaActividad: any) => {
+  const agregarActividad = async (nuevaActividad: any): Promise<boolean> => {
     try {
       const payload = sanitizeActividadPayload(nuevaActividad);
       const data = await actividadesApi.create(payload);
       setActividades((prev) => [...prev, { ...nuevaActividad, ...data }]);
-      showToast('success', 'Actividad agregada');
+      showToast('success', 'Actividad agregada', `${payload.nombre} fue registrada en la base de datos.`);
+      await fetchAllData();
+      return true;
     } catch (error: any) {
       const msg = error.response?.data?.message || 'Error al agregar actividad';
       showToast('error', 'Error al agregar actividad', Array.isArray(msg) ? msg.join(', ') : msg);
+      return false;
     }
   };
 
@@ -776,13 +790,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const eliminarActividad = async (id: string | number) => {
+  const eliminarActividad = async (id: string | number): Promise<boolean> => {
     try {
       await actividadesApi.remove(id);
-      setActividades((prev) => prev.filter((a) => a.id !== id));
-      showToast('info', 'Actividad eliminada');
-    } catch (error) {
-      showToast('error', 'Error al eliminar actividad');
+      setActividades((prev) => prev.filter((a) => String(a.id) !== String(id)));
+      showToast('info', 'Actividad dada de baja', 'La disciplina fue desactivada en la base de datos.');
+      await fetchAllData();
+      return true;
+    } catch (error: any) {
+      const msg = error.response?.data?.message || 'Error al eliminar actividad';
+      showToast('error', 'Error al dar de baja actividad', Array.isArray(msg) ? msg.join(', ') : msg);
+      return false;
     }
   };
 
